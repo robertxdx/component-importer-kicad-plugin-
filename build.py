@@ -1,4 +1,4 @@
-"""Build a KiCad PCM ZIP from a pinned, unmodified importer Git tree."""
+"""Build a KiCad PCM ZIP from a pinned importer Git tree."""
 import argparse
 import io
 import json
@@ -28,6 +28,20 @@ def icon(source, size):
     return bytes(buffer.data())
 
 
+def plugin_source(name, content):
+    # The pinned engine joins filters on spaces. Escape whitespace in the
+    # individual patterns before serialization, never in the actual assignment.
+    # Retire this compatibility patch when updating to a fixed engine.
+    if name == "src/component_importer/symbol_footprint_linker.py":
+        marker = b'    return " ".join(footprint_filters)'
+        if content.count(marker) != 1:
+            raise ValueError("Review the footprint filter patch for this importer revision.")
+        content = content.replace(marker, (
+            b'    return " ".join(re.sub(r"\\s", "?", ref) for ref in footprint_filters)'
+        ))
+    return content
+
+
 def build(engine):
     if not engine.exists() and engine == ROOT / "engine":
         subprocess.run(["git", "clone", "--no-checkout", SOURCE, str(engine)], check=True)
@@ -46,7 +60,7 @@ def build(engine):
                 out.write(path, "plugins/" + path.name)
         for name in upstream.namelist():
             if name.startswith("src/") and not name.endswith("/") and Path(name).name not in DESKTOP:
-                out.writestr("plugins/" + name[4:], upstream.read(name))
+                out.writestr("plugins/" + name[4:], plugin_source(name, upstream.read(name)))
         out.writestr("plugins/LICENSE", upstream.read("LICENSE"))
         image = upstream.read("src/component_importer/gui_assets/app_icon.png")
         for size in (24, 48, 64):

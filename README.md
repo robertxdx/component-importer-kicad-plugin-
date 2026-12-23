@@ -11,13 +11,13 @@
 
 <p align="center">
   <img alt="KiCad 11 IPC plugin" src="https://img.shields.io/badge/KiCad_11-IPC_plugin-2356a5?style=flat-square">
-  <img alt="Testing build 0.3.4" src="https://img.shields.io/badge/testing-v0.3.4-10776f?style=flat-square">
+  <img alt="Testing build 0.3.5" src="https://img.shields.io/badge/testing-v0.3.5-10776f?style=flat-square">
   <img alt="Windows and Linux" src="https://img.shields.io/badge/Windows_%C2%B7_Linux-334155?style=flat-square">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-334155?style=flat-square"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.3.4.zip"><strong>Download Component-Importer-0.3.4.zip</strong></a>
+  <a href="https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.3.5.zip"><strong>Download Component-Importer-0.3.5.zip</strong></a>
   &nbsp; · &nbsp; <a href="#install">Install</a>
   &nbsp; · &nbsp; <a href="#automatic-zip-import">Auto-import</a>
   &nbsp; · &nbsp; <a href="https://github.com/robertxdx/component-importer-for-kicad">KiCad 9 &amp; 10 desktop app</a>
@@ -27,7 +27,7 @@
 
 ## Install
 
-1. Download the [plugin ZIP](https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.3.4.zip) and leave it zipped. GitHub’s **Code → Download ZIP** contains the source tree.
+1. Download the [plugin ZIP](https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.3.5.zip) and leave it zipped. GitHub’s **Code → Download ZIP** contains the source tree.
 2. In KiCad 11, open **Preferences → Preferences → Plugins**. Enable the IPC API and select Python 3.11 or newer with pip and venv support.
 3. In Project Manager, open **Plugin and Content Manager → Install from File**. Select the ZIP, apply changes and restart KiCad. The first setup needs internet access to install dependencies.
 4. Open a saved schematic or PCB and click **Import Components** on the toolbar. The plugin opens in its own window. It includes the import engine, so no standalone app is required.
@@ -63,6 +63,13 @@ The importer merges symbols, copies footprints, links available 3D models, saves
 ## Troubleshooting
 
 <details>
+<summary><strong>“Filter … should match an imported footprint” when a filename contains spaces</strong></summary>
+
+With version 0.3.5 or later, select the same project library and import the original ZIP once using **Manual Import**. The plugin recognizes the old generated filter and repairs it without renaming the footprint. A log message confirms the repair. Custom filters are left alone.
+
+</details>
+
+<details>
 <summary><strong>KiCad cannot find a newly created library</strong></summary>
 
 The log reports table verification and live refresh separately. If an editor is unavailable, open the relevant schematic or PCB editor. Use **Refresh libraries** to retry. KiCad 11 RC1 can miss a newly added library until the project reopens. If the refresh fails, choose **Reopen KiCad** and respond to the normal save prompts.
@@ -92,7 +99,7 @@ python build.py
 python test_plugin.py -v
 ```
 
-The build uses a [pinned importer source tree](https://github.com/robertxdx/component-importer-for-kicad/tree/83c22871508ae0b41a868cd2d90f93ed22260696). To use an existing checkout, run `python build.py --engine /path/to/component-importer-for-kicad`. The installable package is written to `dist/`.
+The build uses a [pinned importer source tree](https://github.com/robertxdx/component-importer-for-kicad/tree/83c22871508ae0b41a868cd2d90f93ed22260696). The plugin build adjusts footprint filter generation for filenames containing spaces in the bundled copy. To use an existing checkout, run `python build.py --engine /path/to/component-importer-for-kicad`. The installable package is written to `dist/`.
 
 Tests exercise the extracted ZIP with a simulated IPC client. When [reporting an issue](https://github.com/robertxdx/component-importer-kicad-plugin-/issues), include your KiCad version, operating system and relevant log lines with private paths removed.
 

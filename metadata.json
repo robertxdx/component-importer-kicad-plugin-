@@ -9,7 +9,7 @@
   "license": "MIT",
   "resources": {"GitHub": "https://github.com/robertxdx/component-importer-kicad-plugin-"},
   "versions": [{
-    "version": "0.3.4", "status": "testing", "runtime": "ipc",
+    "version": "0.3.5", "status": "testing", "runtime": "ipc",
     "kicad_version": "11.0", "platforms": ["windows", "linux"]
   }]
 }

@@ -25,6 +25,7 @@ from component_importer.search_store import SearchStore
 from component_importer.single_instance import SingleInstanceLock
 from lifetime import HostLifetime
 from notifications import ImportNotice
+from footprint_filters import repair_existing_filters
 from reopen import reopen
 from activation import Activation, set_taskbar_identity
 from session import IDENTIFIER, check_target, open_projects, refresh
@@ -241,6 +242,16 @@ class Importer(QMainWindow):
         self.report_problem("Import failed", f"{self.worker.part_name} - {reason}", notify=self.automatic)
 
     def completed(self, result, validation, output):
+        name = self.worker.config.library_name
+        repaired = False
+        if result.get("skipped_existing"):
+            try:
+                repaired = repair_existing_filters(result, self.project.parent, name)
+            except Exception as error:
+                self.report_problem("Footprint filter repair failed", str(error), notify=self.automatic)
+                return
+            if repaired:
+                output += "\nRepaired footprint filters for existing component."
         if not validation.get("passed"):
             try:
                 if link_density_variants(result):
@@ -256,13 +267,14 @@ class Importer(QMainWindow):
             self.log.appendPlainText("Validation failed. Check the project libraries.")
         if self.shutting_down:
             return
-        name = self.worker.config.library_name
         if self.automatic:
             detail = f"{self.worker.part_name}\n{self.project.stem} / {name}"
             if not validation.get("passed"):
                 reason = next((line for line in output.splitlines() if "ERROR" in line),
                               "Check the importer log.")
                 self.notice.display("Import needs attention", f"{self.worker.part_name} - {reason}", error=True)
+            elif repaired:
+                self.notice.display("Footprint filters repaired", detail)
             elif result.get("skipped_existing"):
                 self.notice.display("Component already exists", detail)
             else:

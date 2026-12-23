@@ -15,7 +15,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent
 TEMP = tempfile.TemporaryDirectory()
 PACKAGE = Path(TEMP.name)
-with ZipFile(ROOT / "dist" / "Component-Importer-0.3.4.zip") as archive:
+with ZipFile(ROOT / "dist" / "Component-Importer-0.3.5.zip") as archive:
     archive.extractall(PACKAGE)
 sys.path.insert(0, str(PACKAGE / "plugins"))
 
@@ -577,6 +577,51 @@ assert Activation(prefs).request()
               (rotate (xyz 0 0 0))))""")
             out.writestr("TEST.step", "test model")
         return archive
+
+    def test_spaced_footprint_names_in_watch_folder(self):
+        window = self.window()
+        archive = self.make_archive()
+        with ZipFile(archive) as source:
+            symbols = source.read("TEST.kicad_sym")
+            footprint = source.read("TEST.kicad_mod")
+        with ZipFile(archive, "w") as out:
+            out.writestr("TEST.kicad_sym", symbols)
+            out.writestr("PKG 6.kicad_mod", footprint)
+            out.writestr("PKG 6-L.kicad_mod", footprint)
+            out.writestr("TEST.step", "test model")
+        window.watcher.stable_delay_seconds = 0
+        window.watcher.sync()
+        window.watcher.check_candidates()
+        self.verify_import(window)
+        self.assertIn("Symbol import: OK", window.log.toPlainText())
+        library = self.root / "libraries"
+        self.assertTrue((library / "Project_Components.pretty" / "PKG 6.kicad_mod").is_file())
+        text = (library / "Project_Components.kicad_sym").read_text()
+        self.assertIn('(property "Footprint" "Project_Components:PKG 6"', text)
+        self.assertIn('"Project_Components:PKG?6 Project_Components:PKG?6-L"', text)
+
+    def test_repair_only_generated_filter_in_matching_symbol(self):
+        from footprint_filters import repair_existing_filters
+        from component_importer.symbol_footprint_linker import build_ki_fp_filters_value
+        self.assertEqual(build_ki_fp_filters_value(["Parts:A  B", "Parts:C"]), "Parts:A??B Parts:C")
+        path = self.root / "Parts.kicad_sym"
+        fp = self.root / "X 6.kicad_mod"
+        fp.touch()
+        result = dict(selected_symbol_library=path, existing_assets=dict(
+            existing_footprints=[fp], source_symbol_names=["Target", "Custom"]))
+        def symbol(name, pattern):
+            return (f'(symbol "{name}" (property "Footprint" "Parts:X 6") '
+                    f'(property "ki_fp_filters" "{pattern}"))\r\n')
+        def library(pattern):
+            return ("(kicad_symbol_lib\r\n" + symbol("Other", "Parts:X 6")
+                    + symbol("Target", pattern) + symbol("Custom", "Parts:X*") + ")").encode()
+        before = library("Parts:X 6")
+        path.write_bytes(before)
+        self.assertTrue(repair_existing_filters(result, self.root, "Parts"))
+        self.assertEqual(path.read_bytes(), library("Parts:X?6"))
+        self.assertFalse(repair_existing_filters(result, self.root, "Parts"))
+        backups = list((self.root / "libraries" / "backups").rglob(path.name))
+        self.assertEqual([backup.read_bytes() for backup in backups], [before])
 
     def test_manual(self):
         self.make_archive()

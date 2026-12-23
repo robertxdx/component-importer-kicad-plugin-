@@ -24,7 +24,7 @@ from component_importer.gui_symbol_style_tab import SymbolStyleTab
 from component_importer.search_store import SearchStore
 from component_importer.single_instance import SingleInstanceLock
 from lifetime import HostLifetime
-from reopen import launch_project, reopen
+from reopen import reopen
 from activation import Activation, set_taskbar_identity
 from session import IDENTIFIER, check_target, open_projects, refresh
 from watch import SessionWatch, link_density_variants
@@ -45,7 +45,7 @@ class Importer(QMainWindow):
                               library_name=self.library.text(), import_to_global_library=False,
                               auto_import_enabled=self.auto.isChecked(), start_with_windows=False)
         self.shutting_down = False
-        self.host = self.reopen_target = None
+        self.host = self.reopen_ticket = None
         self.queue = deque()
         self.thread = None
         self.setWindowTitle(f"Component Importer · {project.stem}")
@@ -340,15 +340,7 @@ def main():
         activation.window = lifetime.window = window
         window.show()
         window.nav.setFocus()
-        result = app.exec()
-        if lifetime.ended and window.reopen_target and not window.host.is_running():
-            lock.release()
-            try:
-                launch_project(*window.reopen_target)
-            except OSError as error:
-                QMessageBox.warning(None, "Reopen KiCad",
-                                    f"Open {window.project} manually.\n{error}")
-        return result
+        return app.exec()
     except Exception as error:
         if lifetime and lifetime.ended:
             return 0

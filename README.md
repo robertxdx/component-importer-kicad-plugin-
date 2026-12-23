@@ -1,6 +1,6 @@
 # Component Importer for KiCad 11
 
-[Download Component-Importer-0.3.2.zip](https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.3.2.zip) · **Testing build** · Windows and Linux
+[Download Component-Importer-0.3.3.zip](https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.3.3.zip) · **Testing build** · Windows and Linux
 
 Import a manufacturer's ZIP or find a part through LCSC and EasyEDA. The plugin bundles the import engine and opens from KiCad's toolbar. It runs in its own window, with no desktop importer installation, startup task or tray service.
 
@@ -49,7 +49,7 @@ To switch back to a registered library, select it from the **Library name** list
 
 The log reports table verification and KiCad's live refresh separately. **Config → Refresh libraries** retries the selected library without importing a ZIP. If the editor is unavailable, open the relevant schematic or PCB editor. If KiCad 11 RC1 reports a newly created library as missing even though both tables are verified, choose **Config → Reopen KiCad** after the first import.
 
-Confirm the project name and respond to KiCad’s normal save prompts. On Windows the plugin requests a normal close of the matching Project Manager. On Linux or if the manager window cannot be identified, close that Project Manager yourself while the importer waits. **Cancel reopen** stops the pending relaunch. No process is force-closed. After KiCad exits, the same project opens in the same KiCad installation. Click **Import Components** again to resume watching.
+Confirm the project name and respond to KiCad’s normal save prompts. On Windows the plugin requests a normal close of the matching Project Manager. On Linux or if the manager window cannot be identified, close that Project Manager yourself while the importer waits. **Cancel reopen** stops the pending relaunch. No process is force-closed. Before KiCad closes, a one-time helper confirms it is ready. It waits up to 150 seconds for that specific KiCad process to exit and reopens the same project in the same installation. It runs only for this request. The plugin settings folder contains a short `reopen.log` for diagnosing launch failures. Click **Import Components** again to resume watching.
 
 ## Development
 

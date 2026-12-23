@@ -1,10 +1,8 @@
 """Reopen one project after its KiCad Project Manager exits normally."""
 import ctypes
 from ctypes import wintypes as w
-import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 import threading
 import time
@@ -13,6 +11,7 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QMessageBox
 
 from prepare import prepare_libraries
+from relaunch import start_helper
 from session import open_projects
 
 
@@ -56,24 +55,18 @@ def close_manager(host, project, handle, cancelled):
         ui.ShowWindowAsync(hwnd, 9)
     ui.SetForegroundWindow(hwnd)
     ui.SendMessageTimeoutW(hwnd, 0x0010, 0, 0, 0x0002, 120000, None)
-    # wxWidgets may defer destruction until its next idle event.
-    time.sleep(0.7)
-    if ui.IsWindow(hwnd) and host.is_running():
+    # A wxWidgets window can still exist during a normal shutdown. Only treat
+    # a visible, enabled manager with the same project still open as a veto.
+    for _ in range(15):
+        time.sleep(.2)
+        if cancelled.is_set() or not host.is_running() or not ui.IsWindow(hwnd):
+            return
+    if manager_window(host.pid, project) == handle:
         cancelled.set()
 
 
-def launch_project(executable, project):
-    if not project.is_file():
-        raise FileNotFoundError(f"Project no longer exists: {project}")
-    env = os.environ.copy()
-    for key in ("KICAD_API_SOCKET", "KICAD_API_TOKEN", "VIRTUAL_ENV", "PYTHONHOME", "PYTHONPATH"):
-        env.pop(key, None)
-    subprocess.Popen([str(executable), str(project)], env=env, cwd=str(executable.parent),
-                     start_new_session=sys.platform != "win32")
-
-
 def reopen(window):
-    if window.shutting_down or window.reopen_target:
+    if window.shutting_down or window.reopen_ticket:
         return
     host = window.host
     project = window.project
@@ -110,18 +103,19 @@ def reopen(window):
         prepare_libraries(project, name)
         window.setup.mark_registered(name)
         window.log.appendPlainText(f"{name} is registered in sym-lib-table and fp-lib-table.")
-    window.watcher.poll.stop()
-    window.watcher.pause("Waiting for KiCad to close")
-    window.reopen_target = (executable, project)
     waiting = QMessageBox(window)
     waiting.setWindowTitle("Reopen KiCad")
     waiting.setText("Respond to any save prompts in KiCad." if handle else
                     "Close KiCad Project Manager now, including any open editors.")
     waiting.setInformativeText(f"{project.name} will reopen when KiCad exits.")
-    waiting.addButton("Cancel reopen", QMessageBox.ButtonRole.RejectRole)
+    cancel_button = waiting.addButton("Cancel reopen", QMessageBox.ButtonRole.RejectRole)
     cancelled = threading.Event()
     timer = QTimer(waiting)
     timer.timeout.connect(lambda: waiting.reject() if cancelled.is_set() else None)
+    ticket = start_helper(host, executable, project, window.settings.parent)
+    window.reopen_ticket = ticket
+    window.watcher.poll.stop()
+    window.watcher.pause("Waiting for KiCad to close")
     timer.start(200)
     QTimer.singleShot(150000, waiting.reject)
     try:
@@ -129,11 +123,18 @@ def reopen(window):
             threading.Thread(target=close_manager, args=(host, project, handle, cancelled),
                              daemon=True).start()
         waiting.exec()
+        # A normal Qt shutdown may dismiss this dialog. Only explicit
+        # cancellation or a veto should disarm the independent helper.
+        if not window.shutting_down and (cancelled.is_set() or waiting.clickedButton() is cancel_button):
+            ticket.unlink(missing_ok=True)
+    except Exception:
+        ticket.unlink(missing_ok=True)
+        raise
     finally:
         timer.stop()
         waiting.deleteLater()
         if not window.shutting_down:
-            window.reopen_target = None
+            window.reopen_ticket = None
             window.watcher.poll.start()
             window.watcher.sync()
             window.log.appendPlainText("Reopen cancelled. No new KiCad session will start.")

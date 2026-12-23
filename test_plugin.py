@@ -15,7 +15,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent
 TEMP = tempfile.TemporaryDirectory()
 PACKAGE = Path(TEMP.name)
-with ZipFile(ROOT / "dist" / "Component-Importer-0.3.2.zip") as archive:
+with ZipFile(ROOT / "dist" / "Component-Importer-0.3.3.zip") as archive:
     archive.extractall(PACKAGE)
 sys.path.insert(0, str(PACKAGE / "plugins"))
 
@@ -58,14 +58,15 @@ class PluginTest(unittest.TestCase):
         return window
 
     def test_manager_title_and_launch_arguments(self):
-        from reopen import manager_title, launch_project
+        from reopen import manager_title
+        from relaunch import launch_project
         project = self.root / "Board 2 [test].kicad_pro"
         project.touch()
         self.assertTrue(manager_title("Board 2 [test] — KiCad 11.0", project))
         self.assertFalse(manager_title("Board 2 [test] — Schematic Editor", project))
         self.assertFalse(manager_title("Other — KiCad 11.0", project))
         exe = self.root / "KiCad Tools" / "kicad.exe"
-        with patch("reopen.subprocess.Popen") as popen, patch.dict(
+        with patch("relaunch.subprocess.Popen") as popen, patch.dict(
                 os.environ, {"KICAD_API_SOCKET": "old", "KICAD_API_TOKEN": "old"}):
             launch_project(exe, project)
             self.assertEqual(popen.call_args.args[0], [str(exe), str(project)])
@@ -75,6 +76,53 @@ class PluginTest(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 launch_project(exe, project)
             popen.assert_called_once()
+
+    def test_helper_failure_keeps_kicad_open(self):
+        from PyQt6.QtWidgets import QMessageBox
+        from reopen import reopen
+        window = self.window()
+        exe = self.root / "kicad.exe"
+        exe.touch()
+        window.host = Mock()
+        window.host.name.return_value = exe.name
+        window.host.exe.return_value = str(exe)
+        with patch("reopen.manager_window", return_value=123), \
+                patch("reopen.close_manager") as close, \
+                patch("reopen.start_helper", side_effect=RuntimeError("Could not start")), \
+                patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            with self.assertRaisesRegex(RuntimeError, "Could not start"):
+                reopen(window)
+            close.assert_not_called()
+        self.assertIsNone(window.reopen_ticket)
+        self.assertTrue(window.watcher.is_active())
+
+    def test_helper_waits_and_launches_once(self):
+        import relaunch
+        from types import SimpleNamespace
+        host = Mock()
+        host.create_time.return_value = 10.0
+        exe = self.root / "kicad.exe"
+        host.exe.return_value = str(exe)
+        ticket = self.root / "pending"
+        ticket.touch()
+        api = SimpleNamespace(Process=lambda pid: host, TimeoutExpired=TimeoutError,
+                              NoSuchProcess=ProcessLookupError)
+        host.wait.side_effect = [TimeoutError(), TimeoutError(), None]
+        with patch.dict(sys.modules, {"psutil": api}), patch("relaunch.time.sleep"), \
+                patch("relaunch.launch_project") as launch:
+            launch.return_value.wait.side_effect = subprocess.TimeoutExpired("kicad", 3)
+            relaunch.run(ticket, 103, 10.0, exe, self.project)
+            self.assertEqual(host.wait.call_count, 3)
+            launch.assert_called_once_with(exe, self.project)
+            self.assertFalse(ticket.exists())
+            ticket.touch()
+            host.wait.side_effect = lambda timeout: ticket.unlink()
+            relaunch.run(ticket, 103, 10.0, exe, self.project)
+            self.assertEqual(launch.call_count, 1)
+            ticket.touch()
+            with self.assertRaises(ValueError):
+                relaunch.run(ticket, 103, 11.0, exe, self.project)
+            self.assertEqual(launch.call_count, 1)
 
     def test_reopen_cancel_busy_or_changed_project(self):
         from PyQt6.QtWidgets import QMessageBox
@@ -92,7 +140,7 @@ class PluginTest(unittest.TestCase):
                 patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel) as ask:
             window.setup.reopen.click()
             ask.assert_called_once()
-            self.assertIsNone(window.reopen_target)
+            self.assertIsNone(window.reopen_ticket)
             self.assertFalse((self.root / "sym-lib-table").exists())
             self.assertFalse((self.root / "fp-lib-table").exists())
             self.assertFalse((self.root / "libraries").exists())
@@ -189,14 +237,18 @@ class PluginTest(unittest.TestCase):
         window.host = Mock()
         window.host.name.return_value = exe.name
         window.host.exe.return_value = str(exe)
+        ticket = self.settings / "test.pending"
+        ticket.touch()
         def veto(host, project, handle, cancelled):
             cancelled.set()
         with patch("reopen.manager_window", return_value=123), \
                 patch("reopen.close_manager", side_effect=veto) as close, \
+                patch("reopen.start_helper", return_value=ticket), \
                 patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
             window.setup.reopen.click()
             close.assert_called_once()
-        self.assertIsNone(window.reopen_target)
+        self.assertFalse(ticket.exists())
+        self.assertIsNone(window.reopen_ticket)
         self.assertTrue(window.watcher.is_active())
         self.assertTrue(window.watcher.poll.isActive())
 
@@ -235,13 +287,13 @@ with tempfile.TemporaryDirectory() as d:
             assert (root / table).read_text().count('"newComponents2"') == 1
         events.append('close')
         host.is_running.return_value = False
-    def launch(program, target):
-        assert not host.is_running()
+    ticket = root / 'test.pending'
+    def arm(process, program, target, settings):
+        assert process.is_running()
         assert (program, target) == (exe, project.resolve())
-        lock = SingleInstanceLock(root / 'importer.lock')
-        assert lock.acquire()
-        lock.release()
-        events.append('launch')
+        ticket.touch()
+        events.append('ready')
+        return ticket
     class Window(importer.Importer):
         def show(self):
             super().show()
@@ -253,10 +305,14 @@ with tempfile.TemporaryDirectory() as d:
             patch('lifetime.launching_process', return_value=host), \
             patch('reopen.manager_window', return_value=123), \
             patch('reopen.close_manager', side_effect=end), \
-            patch('importer.launch_project', side_effect=launch), \
+            patch('reopen.start_helper', side_effect=arm), \
             patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
         assert importer.main() == 0
-    assert events == ['close', 'launch'], events
+    assert events == ['ready', 'close'], events
+    assert ticket.exists()
+    lock = SingleInstanceLock(root / 'importer.lock')
+    assert lock.acquire()
+    lock.release()
 """
         subprocess.run([sys.executable, "-B", "-c", code], cwd=PACKAGE / "plugins",
                        check=True, timeout=12, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

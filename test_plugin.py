@@ -15,7 +15,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent
 TEMP = tempfile.TemporaryDirectory()
 PACKAGE = Path(TEMP.name)
-with ZipFile(ROOT / "dist" / "Component-Importer-0.3.3.zip") as archive:
+with ZipFile(ROOT / "dist" / "Component-Importer-0.3.4.zip") as archive:
     archive.extractall(PACKAGE)
 sys.path.insert(0, str(PACKAGE / "plugins"))
 
@@ -42,6 +42,7 @@ class PluginTest(unittest.TestCase):
     @staticmethod
     def dispose(window):
         from PyQt6.QtCore import QEvent
+        window.shutting_down = True
         window.close()
         APP.processEvents()
         window.deleteLater()
@@ -554,6 +555,7 @@ assert Activation(prefs).request()
             window.nav.setCurrentIndex(index)
             APP.processEvents()
             self.assertEqual(window.size(), size)
+        window.auto.setChecked(False)
         window.close()
         self.assertFalse(window.catalog.previews.timer.isActive())
         self.assertFalse((self.root / "sym-lib-table").exists())
@@ -593,6 +595,79 @@ assert Activation(prefs).request()
         window.watcher.check_candidates()
         self.verify_import(window)
         self.assertFalse(window.watcher.candidates)
+
+    def test_close_keeps_watching_and_poll_catches_missed_rename_once(self):
+        window = self.window()
+        window.close()
+        APP.processEvents()
+        self.assertTrue(window.isMinimized())
+        self.assertTrue(window.watcher.is_active())
+        window.watcher.file_watcher.blockSignals(True)
+        window.watcher.stable_delay_seconds = 0
+        self.make_archive()
+        window.watcher.sync()
+        window.watcher.check_candidates()
+        self.verify_import(window)
+        self.assertTrue(window.isMinimized())
+        self.assertTrue(window.notice.isVisible())
+        self.assertEqual(window.notice.title.text(), "Component imported successfully")
+        self.assertIn("TEST", window.notice.detail.text())
+        self.assertIn("Board / Project_Components", window.notice.detail.text())
+        window.watcher.sync()
+        self.assertFalse(window.watcher.candidates)
+        window.host_closed()
+        self.assertFalse(window.isVisible())
+        self.assertFalse(window.notice.isVisible())
+
+    def test_busy_editor_defers_download_until_same_project_returns(self):
+        window = self.window()
+        watcher = window.watcher
+        watcher.stable_delay_seconds = 0
+        self.make_archive()
+        watcher.scan_for_new_zip_candidates()
+        original = self.client.get_open_documents.side_effect
+        self.client.get_open_documents.side_effect = RuntimeError("Busy")
+        watcher.sync()
+        watcher.check_candidates()
+        self.assertIsNone(window.thread)
+        self.assertFalse((self.root / "sym-lib-table").exists())
+        self.client.get_open_documents.side_effect = original
+        watcher.sync()
+        watcher.check_candidates()
+        self.verify_import(window)
+
+    def test_watch_error_and_duplicate_not_reported_as_success(self):
+        window = self.window()
+        window.showMinimized()
+        window.watcher.stable_delay_seconds = 0
+        with ZipFile(self.root / "ul_TEST.zip", "w") as archive:
+            archive.writestr("readme.txt", "No CAD data")
+        window.watcher.sync()
+        window.watcher.check_candidates()
+        self.assertEqual(window.notice.title.text(), "ZIP skipped")
+        self.assertTrue(window.notice.isVisible())
+        window.automatic = True
+        window.worker = SimpleNamespace(part_name="TEST", config=window.config)
+        window.failed("Access denied")
+        self.assertIn("Access denied", window.notice.detail.text())
+        window.completed({}, {"passed": False}, "3D model import: ERROR - missing")
+        self.assertEqual(window.notice.title.text(), "Import needs attention")
+        self.assertIn("missing", window.notice.detail.text())
+        window.completed({"skipped_existing": True}, {"passed": True}, "Skipped")
+        self.assertEqual(window.notice.title.text(), "Component already exists")
+
+    def test_ultralibrarian_package_and_revision(self):
+        from watch import link_density_variants
+        paths = [self.root / ("HTSSOP44_DDW-E_TEX" + suffix + ".kicad_mod")
+                 for suffix in ("", "-L", "-M")]
+        for path in paths:
+            path.write_text('(footprint "Test")')
+        for wrong in ("DDW0044D.stp", "DDW0048E.stp", "PWP0044E.stp"):
+            self.assertFalse(link_density_variants({"footprints": paths, "models_3d": [wrong]}))
+        result = {"footprints": paths, "models_3d": ["DDW0044E.stp"]}
+        self.assertTrue(link_density_variants(result))
+        self.assertTrue(all("DDW0044E.stp" in path.read_text() for path in paths))
+        self.assertFalse(link_density_variants(result))
 
     def test_no_backlog_or_unrelated_imports(self):
         archive = self.make_archive()

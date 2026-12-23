@@ -24,6 +24,7 @@ from component_importer.gui_symbol_style_tab import SymbolStyleTab
 from component_importer.search_store import SearchStore
 from component_importer.single_instance import SingleInstanceLock
 from lifetime import HostLifetime
+from notifications import ImportNotice
 from reopen import reopen
 from activation import Activation, set_taskbar_identity
 from session import IDENTIFIER, check_target, open_projects, refresh
@@ -45,6 +46,8 @@ class Importer(QMainWindow):
                               library_name=self.library.text(), import_to_global_library=False,
                               auto_import_enabled=self.auto.isChecked(), start_with_windows=False)
         self.shutting_down = False
+        self.notice = ImportNotice()
+        self.automatic = False
         self.host = self.reopen_ticket = None
         self.queue = deque()
         self.thread = None
@@ -183,6 +186,11 @@ class Importer(QMainWindow):
         return replace(self.style_tab.build_config_from_fields(), library_name=name,
                        downloads_folder=self.setup.folder.text(), auto_import_enabled=self.auto.isChecked())
 
+    def report_problem(self, title, detail, *, notify=True):
+        self.log.appendPlainText(f"{title}: {detail}")
+        if notify and not self.shutting_down:
+            self.notice.display(title, detail, error=True)
+
     def enqueue(self, path, part=None, *, automatic=False):
         if self.shutting_down:
             return
@@ -195,7 +203,7 @@ class Importer(QMainWindow):
             self.watcher.mark_known(path)
             self.queue.append((path, part or infer_part_name_from_zip(path), config, automatic))
         except Exception as error:
-            self.log.appendPlainText(str(error))
+            self.report_problem("Import failed", f"{Path(path).name} - {error}", notify=automatic)
             return
         self.start_next()
 
@@ -205,28 +213,32 @@ class Importer(QMainWindow):
         try:
             check_target(self.client, self.project, self.detected)
         except Exception as error:
+            self.report_problem("Import cancelled", str(error), notify=any(item[3] for item in self.queue))
             self.queue.clear()
-            self.log.appendPlainText(f"Import cancelled. {error}")
             return
         path, part, config, automatic = self.queue.popleft()
         if automatic and (config.downloads_folder != self.config.downloads_folder
                           or not self.auto.isChecked() or self.watcher.project != self.project
                           or open_projects(self.client) != {self.project}):
-            self.log.appendPlainText("Skipped automatic import because the target changed.")
+            self.report_problem("Auto-import skipped", f"Target changed. Check {part} in Manual Import.")
             self.start_next()
             return
         self.log.appendPlainText(f"Importing {part} into {config.library_name}…")
+        self.automatic = automatic
         self.worker = ImportComponentWorker(path, part, config)
         self.thread = QThread(self)
         self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run)
         self.worker.finished.connect(self.completed)
-        self.worker.failed.connect(self.log.appendPlainText)
+        self.worker.failed.connect(self.failed)
         for signal in (self.worker.finished, self.worker.failed):
             signal.connect(self.thread.quit)
         self.thread.finished.connect(self.worker.deleteLater)
         self.thread.finished.connect(self.idle)
         self.thread.start()
+
+    def failed(self, reason):
+        self.report_problem("Import failed", f"{self.worker.part_name} - {reason}", notify=self.automatic)
 
     def completed(self, result, validation, output):
         if not validation.get("passed"):
@@ -244,8 +256,18 @@ class Importer(QMainWindow):
             self.log.appendPlainText("Validation failed. Check the project libraries.")
         if self.shutting_down:
             return
+        name = self.worker.config.library_name
+        if self.automatic:
+            detail = f"{self.worker.part_name}\n{self.project.stem} / {name}"
+            if not validation.get("passed"):
+                reason = next((line for line in output.splitlines() if "ERROR" in line),
+                              "Check the importer log.")
+                self.notice.display("Import needs attention", f"{self.worker.part_name} - {reason}", error=True)
+            elif result.get("skipped_existing"):
+                self.notice.display("Component already exists", detail)
+            else:
+                self.notice.display("Component imported successfully", detail)
         if self.project in open_projects(self.client):
-            name = self.worker.config.library_name
             if validation.get("passed"):
                 self.setup.mark_registered(name)
             self.log.appendPlainText(refresh(self.client, name, self.project.parent, self.setup.refresh_result))
@@ -263,6 +285,7 @@ class Importer(QMainWindow):
 
     def host_closed(self):
         self.shutting_down = True
+        self.notice.hide()
         self.watcher.poll.stop()
         self.watcher.stop()
         self.catalog.cancel_request()
@@ -278,6 +301,13 @@ class Importer(QMainWindow):
             QApplication.quit()
 
     def closeEvent(self, event):
+        if self.auto.isChecked() and not self.shutting_down:
+            event.ignore()
+            self.showMinimized()
+            if not self.thread:
+                self.notice.display("Component Importer minimized",
+                                    self.watch_status.text() + ". Turn off auto-import to quit.")
+            return
         if self.thread or (not self.shutting_down and
                            (self.queue or self.catalog.download or self.catalog.import_batch)):
             self.log.appendPlainText("Please wait for the import to finish before closing.")
@@ -293,6 +323,7 @@ class Importer(QMainWindow):
         self.catalog.previews.select("")
         self.watcher.poll.stop()
         self.watcher.stop()
+        self.notice.hide()
         event.accept()
 
 

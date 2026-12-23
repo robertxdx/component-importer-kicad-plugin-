@@ -88,7 +88,7 @@ class ConfigPage(QWidget):
         self.status = ui.label("", "emphasis")
         self.status.setWordWrap(True)
         watch.addWidget(self.status)
-        hint = ui.label("Only new component ZIPs are imported. For existing files, use Manual Import.", "muted")
+        hint = ui.label("With auto-import on, closing this window minimizes it until KiCad exits. For existing ZIPs, use Manual Import.", "muted")
         hint.setWordWrap(True)
         watch.addWidget(hint)
         layout.addWidget(card)

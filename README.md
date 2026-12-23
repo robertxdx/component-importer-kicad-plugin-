@@ -11,13 +11,13 @@
 
 <p align="center">
   <img alt="KiCad 11 IPC plugin" src="https://img.shields.io/badge/KiCad_11-IPC_plugin-2356a5?style=flat-square">
-  <img alt="Testing build 0.3.3" src="https://img.shields.io/badge/testing-v0.3.3-10776f?style=flat-square">
+  <img alt="Testing build 0.3.4" src="https://img.shields.io/badge/testing-v0.3.4-10776f?style=flat-square">
   <img alt="Windows and Linux" src="https://img.shields.io/badge/Windows_%C2%B7_Linux-334155?style=flat-square">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-334155?style=flat-square"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.3.3.zip"><strong>Download Component-Importer-0.3.3.zip</strong></a>
+  <a href="https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.3.4.zip"><strong>Download Component-Importer-0.3.4.zip</strong></a>
   &nbsp; · &nbsp; <a href="#install">Install</a>
   &nbsp; · &nbsp; <a href="#automatic-zip-import">Auto-import</a>
   &nbsp; · &nbsp; <a href="https://github.com/robertxdx/component-importer-for-kicad">KiCad 9 &amp; 10 desktop app</a>
@@ -27,21 +27,21 @@
 
 ## Install
 
-1. Download the [plugin ZIP](https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.3.3.zip) and leave it zipped. GitHub’s **Code → Download ZIP** contains the source tree.
+1. Download the [plugin ZIP](https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.3.4.zip) and leave it zipped. GitHub’s **Code → Download ZIP** contains the source tree.
 2. In KiCad 11, open **Preferences → Preferences → Plugins**. Enable the IPC API and select Python 3.11 or newer with pip and venv support.
 3. In Project Manager, open **Plugin and Content Manager → Install from File**. Select the ZIP, apply changes and restart KiCad. The first setup needs internet access to install dependencies.
 4. Open a saved schematic or PCB and click **Import Components** on the toolbar. The plugin opens in its own window. It includes the import engine, so no standalone app is required.
 
 > [!TIP]
-> **Upgrading?** Close the running importer before installing. Version 0.3.3 starts a one-time helper before asking KiCad to close, so the project can reopen even if the importer exits first.
+> **Upgrading?** Turn off auto-import and close the running importer before installing. Re-enable it after the update.
 
 ## Automatic ZIP import
 
-Click **Import Components** once per KiCad session. In **Config**, select your project library and use **Browse** to choose a download folder. Leave **Auto-import new ZIPs** checked and wait for **Watching**. You can now minimize the importer.
+Click **Import Components** once per KiCad session. In **Config**, select your project library and use **Browse** to choose a download folder. Leave **Auto-import new ZIPs** checked and wait for **Watching**. With auto-import enabled, clicking **×** minimizes the importer. Click **Import Components** again to bring it back.
 
 ![Config showing a registered project library and the Downloads watch folder](docs/config.png)
 
-Download a KiCad ZIP from Ultra Librarian, SnapEDA or another supplier into that folder. After the file size settles for about four seconds, the plugin checks the contents and starts the import. In the schematic, press **A** and search for the part number.
+Download a KiCad ZIP from Ultra Librarian, SnapEDA or another supplier into that folder. After the file size settles for about four seconds, the plugin checks the contents and starts the import. A backup scan runs every three seconds in case the browser’s final rename goes unnoticed. A popup shows the part, project and library after validation, or explains what went wrong. In the schematic, press **A** and search for the part number.
 
 | What you have | Where to start |
 | --- | --- |
@@ -50,7 +50,7 @@ Download a KiCad ZIP from Ultra Librarian, SnapEDA or another supplier into that
 | A part number, LCSC code or specification | **LCSC Search** supports previews, favorites and BOM tools. Online searches and downloads use JLCSearch, LCSC and EasyEDA. |
 | A preferred symbol appearance | **Style** controls symbol formatting for future imports. |
 
-Use trusted archives. The watcher pauses when KiCad reports no project or multiple projects. Confirm the destination before switching projects. Closing the importer or its KiCad session stops monitoring. There is no Windows startup entry.
+Use trusted archives. The watcher pauses when KiCad reports no project or multiple projects. Confirm the destination before switching projects. To quit the importer, uncheck auto-import and close its window. Closing the KiCad session also stops monitoring. There is no Windows startup entry.
 
 ## Project libraries
 

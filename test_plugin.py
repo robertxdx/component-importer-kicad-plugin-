@@ -8,14 +8,14 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent
 TEMP = tempfile.TemporaryDirectory()
 PACKAGE = Path(TEMP.name)
-with ZipFile(ROOT / "dist" / "Component-Importer-0.2.1.zip") as archive:
+with ZipFile(ROOT / "dist" / "Component-Importer-0.2.2.zip") as archive:
     archive.extractall(PACKAGE)
 sys.path.insert(0, str(PACKAGE / "plugins"))
 
@@ -94,6 +94,67 @@ assert Activation(prefs).request()
             self.assertIs(window.watcher, original_watcher)
             self.assertTrue(window.watcher.is_active())
 
+    def test_minimized_host_exit_with_watching_disabled(self):
+        from lifetime import HostLifetime
+        window = self.window()
+        window.showMinimized()
+        window.auto.setChecked(False)
+        with patch("lifetime.launching_process") as launcher:
+            monitor = HostLifetime(self.client)
+            monitor.window = window
+            launcher.return_value.is_running.return_value = True
+            monitor.check()
+            self.assertTrue(window.isVisible())
+            launcher.return_value.is_running.return_value = False
+            monitor.check()
+        self.assertTrue(monitor.ended)
+        self.assertFalse(window.isVisible())
+        self.assertFalse(window.watcher.poll.isActive())
+
+    def test_host_exit_during_import(self):
+        window = self.window()
+        archive = self.make_archive()
+        window.enqueue(str(archive))
+        window.enqueue(str(archive))
+        self.assertTrue(window.thread)
+        self.assertTrue(window.queue)
+        window.host_closed()
+        self.assertFalse(window.queue)
+        self.assertFalse(window.watcher.is_active())
+        self.assertFalse(window.isVisible())
+        deadline = time.monotonic() + 10
+        while window.thread and time.monotonic() < deadline:
+            APP.processEvents()
+            time.sleep(.005)
+        self.assertIsNone(window.thread)
+        self.assertTrue((self.root / "sym-lib-table").is_file())
+        self.client.reload_library.assert_not_called()
+        self.assertTrue((self.settings / "preferences.json").exists())
+
+    def test_picker_dismissed_on_exit(self):
+        from lifetime import HostLifetime
+        from PyQt6.QtWidgets import QDialog
+        with patch("lifetime.launching_process") as launcher:
+            monitor = HostLifetime(self.client)
+            launcher.return_value.is_running.return_value = False
+            picker = QDialog()
+            picker.show()
+            monitor.check()
+            self.assertFalse(picker.isVisible())
+
+    def test_no_parent_requires_repeated_connection_loss(self):
+        from lifetime import HostLifetime
+        with patch("lifetime.launching_process", return_value=None):
+            monitor = HostLifetime(self.client)
+        monitor.window = Mock()
+        self.client.ping.side_effect = [ConnectionError(), ConnectionError(), RuntimeError("Busy"),
+                                        None, ConnectionError(), ConnectionError(), ConnectionError()]
+        for _ in range(6):
+            monitor.check()
+            monitor.window.host_closed.assert_not_called()
+        monitor.check()
+        monitor.window.host_closed.assert_called_once()
+
     def test_archive(self):
         import component_importer
         self.assertTrue(Path(component_importer.__file__).is_relative_to(PACKAGE))
@@ -128,6 +189,7 @@ assert Activation(prefs).request()
             window.nav.setCurrentIndex(index)
             APP.processEvents()
         window.close()
+        self.assertFalse(window.catalog.previews.timer.isActive())
         self.assertFalse((self.root / "sym-lib-table").exists())
         self.assertFalse((self.root / "fp-lib-table").exists())
 

@@ -23,6 +23,7 @@ from component_importer.gui_style import apply_theme
 from component_importer.gui_symbol_style_tab import SymbolStyleTab
 from component_importer.search_store import SearchStore
 from component_importer.single_instance import SingleInstanceLock
+from lifetime import HostLifetime
 from activation import Activation, set_taskbar_identity
 from session import IDENTIFIER, check_target, open_projects, refresh
 from watch import SessionWatch, link_density_variants
@@ -54,6 +55,7 @@ class Importer(QMainWindow):
         self.config = replace(config, project_root=str(project.parent),
                               downloads_folder=str(downloads), import_to_global_library=False,
                               auto_import_enabled=False, start_with_windows=False)
+        self.shutting_down = False
         self.queue = deque()
         self.thread = None
         self.setWindowTitle(f"Component Importer · {project.stem}")
@@ -282,6 +284,8 @@ class Importer(QMainWindow):
         return replace(self.style_tab.build_config_from_fields(), library_name=name)
 
     def enqueue(self, path, part=None, *, automatic=False):
+        if self.shutting_down:
+            return
         try:
             config = self.preferences()
             errors = validate_gui_config(config)
@@ -337,6 +341,8 @@ class Importer(QMainWindow):
         self.log.appendPlainText(output)
         if not validation.get("passed"):
             self.log.appendPlainText("Validation failed. Check the project libraries.")
+        elif self.shutting_down:
+            return
         elif self.project in open_projects(self.client):
             self.log.appendPlainText(refresh(self.client, self.worker.config.library_name))
         else:
@@ -345,18 +351,42 @@ class Importer(QMainWindow):
     def idle(self):
         self.thread.deleteLater()
         self.thread = self.worker = None
-        self.start_next()
+        if self.shutting_down:
+            self.close()
+            QApplication.quit()
+        else:
+            self.start_next()
+
+    def host_closed(self):
+        self.shutting_down = True
+        self.watcher.poll.stop()
+        self.watcher.stop()
+        self.side.timer.stop()
+        self.catalog.cancel_request()
+        self.catalog.previews.select("")
+        self.catalog.import_batch = None
+        self.catalog.import_queue.clear()
+        self.queue.clear()
+        if self.thread:
+            # Keep the event loop alive until the worker has finished its writes.
+            self.hide()
+        else:
+            self.close()
+            QApplication.quit()
 
     def closeEvent(self, event):
-        if self.thread or self.queue or self.catalog.download or self.catalog.import_batch:
+        if self.thread or (not self.shutting_down and
+                           (self.queue or self.catalog.download or self.catalog.import_batch)):
             self.log.appendPlainText("Please wait for the import to finish before closing.")
             event.ignore()
             return
         try:
             save_gui_config(replace(self.preferences(), project_root=""), self.settings)
         except (ValueError, OSError) as exc:
-            QMessageBox.warning(self, "Could not save preferences", str(exc))
+            if not self.shutting_down:
+                QMessageBox.warning(self, "Could not save preferences", str(exc))
         self.catalog.cancel_request()
+        self.catalog.previews.select("")
         self.watcher.poll.stop()
         self.watcher.stop()
         self.side.timer.stop()
@@ -366,10 +396,12 @@ class Importer(QMainWindow):
 def main():
     set_taskbar_identity()
     hwnd = editor_handle()
+    # Native Windows file pickers suspend Qt timers, including the host monitor.
+    QApplication.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs)
     app = QApplication(sys.argv)
     app.setApplicationName("Component Importer")
     app.setWindowIcon(QIcon(str(Path(__file__).with_name("icon48.png"))))
-    lock = activation = None
+    lock = activation = lifetime = None
     try:
         from kipy import KiCad
         client = KiCad(client_name=IDENTIFIER, timeout_ms=900)
@@ -389,6 +421,7 @@ def main():
                 "to exit. Otherwise check write access to the plugin settings folder."
             )
         activation.listen()
+        lifetime = HostLifetime(client)
         projects = open_projects(client)
         if len(projects) == 1:
             project = next(iter(projects))
@@ -401,14 +434,18 @@ def main():
             if projects and project not in projects:
                 raise ValueError("Select one of the projects open in this KiCad session.")
         window = Importer(client, project, bool(projects), settings, hwnd)
-        activation.window = window
+        activation.window = lifetime.window = window
         window.show()
         window.query.setFocus()
         return app.exec()
     except Exception as error:
+        if lifetime and lifetime.ended:
+            return 0
         QMessageBox.critical(None, "Component Importer", str(error))
         return 1
     finally:
+        if lifetime:
+            lifetime.timer.stop()
         if activation:
             activation.close()
         if lock:

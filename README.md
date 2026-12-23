@@ -1,6 +1,6 @@
 # Component Importer for KiCad 11
 
-[Download Component-Importer-0.2.1.zip](https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.2.1.zip) · **Testing build** · Windows and Linux
+[Download Component-Importer-0.2.2.zip](https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.2.2.zip) · **Testing build** · Windows and Linux
 
 Import a manufacturer's ZIP or find a part through LCSC and EasyEDA. The plugin bundles the import engine and opens from KiCad's toolbar. It runs in its own window, with no desktop importer installation, startup task or tray service.
 
@@ -27,6 +27,8 @@ If the button is missing, check the selected interpreter, internet access and pl
 The watcher imports new ZIPs containing one KiCad symbol library and at least one footprint. It skips archives containing KiCad projects, boards or schematics. Existing files are ignored. Use manual import for older downloads or other layouts. Any supplier can produce a matching ZIP, so turn off auto-import before downloading untrusted files.
 
 When switching projects, wait for the displayed project and watch status to update before downloading. The watcher pauses if IPC reports zero or multiple projects. It sees only the KiCad instance that launched the plugin. Avoid running multiple watchers on the same Downloads folder.
+
+Closing the KiCad instance that launched the plugin also closes the importer, even when minimized or paused. Closing just one editor leaves it available while the same KiCad process runs. On shutdown it stops monitoring Downloads, drops queued jobs and lets an active library write finish. An active download may finish in the background without starting an import.
 
 ## Manual import
 

@@ -34,7 +34,6 @@ class SessionWatch(ZipFolderWatcher):
         super().__init__(window)
         self.window = window
         self.project = None
-        self.disconnects = 0
         self.message.connect(window.log.appendPlainText)
         self.zipDetected.connect(self.ready)
         self.poll = QTimer(self)
@@ -50,18 +49,7 @@ class SessionWatch(ZipFolderWatcher):
 
     def sync(self):
         window = self.window
-        try:
-            window.client.ping()
-            self.disconnects = 0
-        except Exception as error:
-            self.pause("Paused - waiting for KiCad")
-            # A busy editor can reject an API call while still connected.
-            if type(error).__name__ != "ConnectionError":
-                self.disconnects = 0
-                return
-            self.disconnects += 1
-            if self.disconnects >= 5:
-                window.close()
+        if window.shutting_down:
             return
         if not window.auto.isChecked():
             self.pause("Off")

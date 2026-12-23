@@ -1,0 +1,128 @@
+"""Reopen one project after its KiCad Project Manager exits normally."""
+import ctypes
+from ctypes import wintypes as w
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import threading
+import time
+
+from PyQt6.QtCore import QTimer
+from PyQt6.QtWidgets import QMessageBox
+
+from session import open_projects
+
+
+def manager_title(title, project):
+    return re.fullmatch(rf"\*?{re.escape(project.stem)}\s+[-–—]\s+KiCad 11(?:\.\d+)*",
+                        title.strip(), re.IGNORECASE) is not None
+
+
+def manager_window(pid, project):
+    """Match only the launching process's manager, never an editor or another instance."""
+    if sys.platform != "win32":
+        return None
+    ui = ctypes.windll.user32
+    matches = []
+
+    @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+    def visit(handle, unused):
+        hwnd = w.HWND(handle)
+        owner = w.DWORD()
+        ui.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid and ui.IsWindowVisible(hwnd) and ui.IsWindowEnabled(hwnd):
+            title = ctypes.create_unicode_buffer(1024)
+            ui.GetWindowTextW(hwnd, title, len(title))
+            if manager_title(title.value, project):
+                matches.append(handle)
+        return True
+
+    ui.EnumWindows(visit, 0)
+    return matches[0] if len(matches) == 1 else None
+
+
+def close_manager(host, project, handle, cancelled):
+    # WM_CLOSE allows KiCad to ask about unsaved files. Keep the Qt loop responsive
+    # while the user decides. A veto must not arm a restart for a later exit.
+    ui = ctypes.windll.user32
+    if not host.is_running() or manager_window(host.pid, project) != handle:
+        cancelled.set()
+        return
+    hwnd = w.HWND(handle)
+    if ui.IsIconic(hwnd):
+        ui.ShowWindowAsync(hwnd, 9)
+    ui.SetForegroundWindow(hwnd)
+    ui.SendMessageTimeoutW(hwnd, 0x0010, 0, 0, 0x0002, 120000, None)
+    # wxWidgets may defer destruction until its next idle event.
+    time.sleep(0.7)
+    if ui.IsWindow(hwnd) and host.is_running():
+        cancelled.set()
+
+
+def launch_project(executable, project):
+    if not project.is_file():
+        raise FileNotFoundError(f"Project no longer exists: {project}")
+    env = os.environ.copy()
+    for key in ("KICAD_API_SOCKET", "KICAD_API_TOKEN", "VIRTUAL_ENV", "PYTHONHOME", "PYTHONPATH"):
+        env.pop(key, None)
+    subprocess.Popen([str(executable), str(project)], env=env, cwd=str(executable.parent),
+                     start_new_session=sys.platform != "win32")
+
+
+def reopen(window):
+    if window.shutting_down or window.reopen_target:
+        return
+    host = window.host
+    project = window.project
+    if not host or host.name().lower() not in ("kicad.exe", "kicad"):
+        raise ValueError("Open the project from KiCad Project Manager to use Reopen KiCad.")
+    executable = Path(host.exe())
+    if not executable.is_file() or executable.name.lower() not in ("kicad.exe", "kicad"):
+        raise ValueError("Could not locate the running KiCad Project Manager.")
+    handle = manager_window(host.pid, project)
+    how = ("KiCad will ask about unsaved changes before closing." if handle else
+           "Close KiCad Project Manager yourself when prompted. The importer will wait for it to exit.")
+    if QMessageBox.question(window, "Reopen KiCad",
+                            f"Close this KiCad session and reopen {project.name}?\n\n{how}\n\n"
+                            "Click Import Components again after reopening to resume auto-import.",
+                            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                            QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+        return
+    # A download or project switch can happen while the confirmation is visible.
+    if window.shutting_down or not host.is_running():
+        return
+    if window.thread or window.queue or window.catalog.download or window.catalog.import_batch or window.watcher.candidates:
+        raise ValueError("Wait for pending ZIPs, downloads and imports to finish before reopening.")
+    if not project.is_file() or window.project != project or open_projects(window.client) != {project}:
+        raise ValueError("Open just the selected project in KiCad before reopening.")
+    window.config = window.preferences()
+    window.save_preferences()
+    window.watcher.poll.stop()
+    window.watcher.pause("Waiting for KiCad to close")
+    window.reopen_target = (executable, project)
+    waiting = QMessageBox(window)
+    waiting.setWindowTitle("Reopen KiCad")
+    waiting.setText("Respond to any save prompts in KiCad." if handle else
+                    "Close KiCad Project Manager now, including any open editors.")
+    waiting.setInformativeText(f"{project.name} will reopen when KiCad exits.")
+    waiting.addButton("Cancel reopen", QMessageBox.ButtonRole.RejectRole)
+    cancelled = threading.Event()
+    timer = QTimer(waiting)
+    timer.timeout.connect(lambda: waiting.reject() if cancelled.is_set() else None)
+    timer.start(200)
+    QTimer.singleShot(150000, waiting.reject)
+    try:
+        if handle:
+            threading.Thread(target=close_manager, args=(host, project, handle, cancelled),
+                             daemon=True).start()
+        waiting.exec()
+    finally:
+        timer.stop()
+        waiting.deleteLater()
+        if not window.shutting_down:
+            window.reopen_target = None
+            window.watcher.poll.start()
+            window.watcher.sync()
+            window.log.appendPlainText("Reopen cancelled. No new KiCad session will start.")

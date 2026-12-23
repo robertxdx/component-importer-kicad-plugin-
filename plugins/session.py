@@ -67,7 +67,7 @@ def reload_one(client, kind, library):
             if "no handler available" not in str(error).lower():
                 raise
             # RC1 can defer initializing the adapter until the first item query.
-            client._client.send(GetLibraryItems(type=kind, nickname=library), LibraryItemsResponse)
+            client._client.send(GetLibraryItems(type=kind, nickname=[library]), LibraryItemsResponse)
             reply = client._client.send(command, LibraryCommandStatus)
     # IPC transport success doesn't mean the nickname exists in the live table.
     if reply is False:
@@ -111,5 +111,5 @@ def refresh(client, library, root=None):
     if inactive:
         lines.append("Live refresh unavailable. Open " + " and ".join(inactive) + " to load the library.")
     if failed:
-        lines.append("Could not refresh " + ", ".join(failed) + ". Reopen the project to load the saved tables.")
+        lines.append("Could not refresh " + ", ".join(failed) + ". Use Config > Reopen KiCad to load the saved tables.")
     return "\n".join(lines)

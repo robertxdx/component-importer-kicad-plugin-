@@ -1,6 +1,6 @@
 # Component Importer for KiCad 11
 
-[Download Component-Importer-0.3.0.zip](https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.3.0.zip) · **Testing build** · Windows and Linux
+[Download Component-Importer-0.3.1.zip](https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.3.1.zip) · **Testing build** · Windows and Linux
 
 Import a manufacturer's ZIP or find a part through LCSC and EasyEDA. The plugin bundles the import engine and opens from KiCad's toolbar. It runs in its own window, with no desktop importer installation, startup task or tray service.
 
@@ -26,7 +26,7 @@ If the button is missing, check the selected interpreter, internet access and pl
 1. Open a saved schematic or board in KiCad 11. Click **Import Components** once per session. Click it again to restore the running importer without interrupting auto-import.
 2. In **Config**, select an existing project library or type a new name. The plugin remembers the name for each project. Click **Browse** to choose a watch folder. The folder and **Auto-import new ZIPs from the watch folder** checkbox apply across projects. Auto-import starts enabled on the first run.
 3. Wait for **Watching** and minimize the importer. Download a KiCad component ZIP to the selected folder. Leave it zipped. After about four seconds of stable file size the plugin checks the archive and queues it for import.
-4. In the schematic, press **A** and search for the part in the target library. If KiCad has not picked up a new library, reopen the project.
+4. In the schematic, press **A** and search for the part in the target library. If KiCad has not picked up a new library, choose **Config → Reopen KiCad**.
 
 The watcher imports new ZIPs containing one KiCad symbol library and at least one footprint. It skips archives containing KiCad projects, boards or schematics. Existing files are ignored. Use manual import for older downloads or other layouts. Any supplier can produce a matching ZIP, so turn off auto-import before downloading untrusted files.
 
@@ -45,7 +45,9 @@ Closing the KiCad instance that launched the plugin also closes the importer, ev
 
 The importer writes project-local libraries, backups, `sym-lib-table` and `fp-lib-table`. It leaves global tables and the schematic untouched. The first import creates a new library if needed. Changing the name selects a different destination for future imports. Existing parts stay where they were imported.
 
-The log reports table verification and KiCad's live refresh separately. **Config → Refresh libraries** retries the selected library without importing a ZIP. If the editor is unavailable, open the relevant schematic or PCB editor. If KiCad 11 RC1 reports a newly created library as missing even though both tables are verified, save your work and reopen the project once. Select an existing project library to avoid creating an extra table entry.
+The log reports table verification and KiCad's live refresh separately. **Config → Refresh libraries** retries the selected library without importing a ZIP. If the editor is unavailable, open the relevant schematic or PCB editor. If KiCad 11 RC1 reports a newly created library as missing even though both tables are verified, choose **Config → Reopen KiCad** after the first import.
+
+Confirm the project name and respond to KiCad’s normal save prompts. On Windows the plugin requests a normal close of the matching Project Manager. On Linux or if the manager window cannot be identified, close that Project Manager yourself while the importer waits. **Cancel reopen** stops the pending relaunch. No process is force-closed. After KiCad exits, the same project opens in the same KiCad installation. Click **Import Components** again to resume watching.
 
 ## Development
 

@@ -55,10 +55,18 @@ class ConfigPage(QWidget):
         row.addWidget(self.libraries, 1)
         self.refresh = ui.button("Refresh libraries", "refresh")
         row.addWidget(self.refresh)
+        self.reopen = ui.button("Reopen KiCad", "external")
+        self.reopen.setToolTip("Close this KiCad session and reopen the same project")
+        row.addWidget(self.reopen)
         target.addLayout(row)
         hint = ui.label("Choose a local library or type a new name. The first import creates both the symbol and footprint libraries.", "muted")
         hint.setWordWrap(True)
         target.addWidget(hint)
+        self.limit = ui.label(
+            "KiCad 11 can refresh an existing library, but may miss a new library name. "
+            "After the first import, use Reopen KiCad once if the library is missing.", "setupWarning")
+        self.limit.setWordWrap(True)
+        target.addWidget(self.limit)
         layout.addWidget(card)
         card, watch = ui.card("Watch folder", "folder")
         row = QHBoxLayout()

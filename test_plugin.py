@@ -15,7 +15,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent
 TEMP = tempfile.TemporaryDirectory()
 PACKAGE = Path(TEMP.name)
-with ZipFile(ROOT / "dist" / "Component-Importer-0.3.0.zip") as archive:
+with ZipFile(ROOT / "dist" / "Component-Importer-0.3.1.zip") as archive:
     archive.extractall(PACKAGE)
 sys.path.insert(0, str(PACKAGE / "plugins"))
 
@@ -56,6 +56,128 @@ class PluginTest(unittest.TestCase):
         APP.processEvents()
         self.addCleanup(self.dispose, window)
         return window
+
+    def test_manager_title_and_launch_arguments(self):
+        from reopen import manager_title, launch_project
+        project = self.root / "Board 2 [test].kicad_pro"
+        project.touch()
+        self.assertTrue(manager_title("Board 2 [test] — KiCad 11.0", project))
+        self.assertFalse(manager_title("Board 2 [test] — Schematic Editor", project))
+        self.assertFalse(manager_title("Other — KiCad 11.0", project))
+        exe = self.root / "KiCad Tools" / "kicad.exe"
+        with patch("reopen.subprocess.Popen") as popen, patch.dict(
+                os.environ, {"KICAD_API_SOCKET": "old", "KICAD_API_TOKEN": "old"}):
+            launch_project(exe, project)
+            self.assertEqual(popen.call_args.args[0], [str(exe), str(project)])
+            self.assertNotIn("KICAD_API_SOCKET", popen.call_args.kwargs["env"])
+            self.assertNotIn("KICAD_API_TOKEN", popen.call_args.kwargs["env"])
+            project.unlink()
+            with self.assertRaises(FileNotFoundError):
+                launch_project(exe, project)
+            popen.assert_called_once()
+
+    def test_reopen_cancel_busy_or_changed_project(self):
+        from PyQt6.QtWidgets import QMessageBox
+        from reopen import reopen
+        window = self.window()
+        self.assertIs(window.setup.reopen.parentWidget().window(), window)
+        self.assertIn("new library", window.setup.limit.text())
+        exe = self.root / "kicad.exe"
+        exe.touch()
+        window.host = Mock()
+        window.host.name.return_value = exe.name
+        window.host.exe.return_value = str(exe)
+        with patch("reopen.manager_window", return_value=123), \
+                patch("reopen.close_manager") as close, \
+                patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Cancel) as ask:
+            window.setup.reopen.click()
+            ask.assert_called_once()
+            self.assertIsNone(window.reopen_target)
+            ask.return_value = QMessageBox.StandardButton.Yes
+            window.watcher.candidates["pending"] = {}
+            with self.assertRaisesRegex(ValueError, "pending"):
+                reopen(window)
+            window.watcher.candidates.clear()
+            self.client.get_open_documents.side_effect = lambda kind: []
+            with self.assertRaisesRegex(ValueError, "selected project"):
+                reopen(window)
+            close.assert_not_called()
+        self.assertTrue(window.watcher.is_active())
+
+    def test_veto_resumes_watcher(self):
+        from PyQt6.QtWidgets import QMessageBox
+        window = self.window()
+        exe = self.root / "kicad.exe"
+        exe.touch()
+        window.host = Mock()
+        window.host.name.return_value = exe.name
+        window.host.exe.return_value = str(exe)
+        def veto(host, project, handle, cancelled):
+            cancelled.set()
+        with patch("reopen.manager_window", return_value=123), \
+                patch("reopen.close_manager", side_effect=veto) as close, \
+                patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+            window.setup.reopen.click()
+            close.assert_called_once()
+        self.assertIsNone(window.reopen_target)
+        self.assertTrue(window.watcher.is_active())
+        self.assertTrue(window.watcher.poll.isActive())
+
+    def test_reopen_only_after_host_exits(self):
+        # Exercise the plugin entry point in a separate event loop with a fake
+        # KiCad host. Never send close requests to the actual desktop.
+        code = """
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+from PyQt6.QtCore import QTimer
+from PyQt6.QtWidgets import QMessageBox
+from component_importer.single_instance import SingleInstanceLock
+import importer
+
+with tempfile.TemporaryDirectory() as d:
+    root = Path(d)
+    project = root / 'Reopen test.kicad_pro'
+    project.write_text('{}')
+    exe = root / 'kicad.exe'
+    exe.touch()
+    host = Mock()
+    host.name.return_value = exe.name
+    host.exe.return_value = str(exe)
+    host.is_running.return_value = True
+    client = Mock()
+    client.get_plugin_settings_path.return_value = str(root)
+    doc = SimpleNamespace(project=SimpleNamespace(path=str(root), name=project.stem))
+    client.get_open_documents.return_value = [doc]
+    events = []
+    def end(host, project, handle, cancelled):
+        events.append('close')
+        host.is_running.return_value = False
+    def launch(program, target):
+        assert not host.is_running()
+        assert (program, target) == (exe, project.resolve())
+        lock = SingleInstanceLock(root / 'importer.lock')
+        assert lock.acquire()
+        lock.release()
+        events.append('launch')
+    class Window(importer.Importer):
+        def show(self):
+            super().show()
+            QTimer.singleShot(20, self.setup.reopen.click)
+            QTimer.singleShot(4000, importer.QApplication.quit)
+    api = SimpleNamespace(KiCad=Mock(return_value=client))
+    with patch.dict('sys.modules', {'kipy': api}), patch('importer.Importer', Window), \
+            patch('lifetime.launching_process', return_value=host), \
+            patch('reopen.manager_window', return_value=123), \
+            patch('reopen.close_manager', side_effect=end), \
+            patch('importer.launch_project', side_effect=launch), \
+            patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
+        assert importer.main() == 0
+    assert events == ['close', 'launch'], events
+"""
+        subprocess.run([sys.executable, "-B", "-c", code], cwd=PACKAGE / "plugins",
+                       check=True, timeout=12, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
     def test_upgrade_with_pending_restore_request(self):
         from activation import Activation

@@ -24,6 +24,7 @@ from component_importer.gui_symbol_style_tab import SymbolStyleTab
 from component_importer.search_store import SearchStore
 from component_importer.single_instance import SingleInstanceLock
 from lifetime import HostLifetime
+from reopen import launch_project, reopen
 from activation import Activation, set_taskbar_identity
 from session import IDENTIFIER, check_target, open_projects, refresh
 from watch import SessionWatch, link_density_variants
@@ -44,6 +45,7 @@ class Importer(QMainWindow):
                               library_name=self.library.text(), import_to_global_library=False,
                               auto_import_enabled=self.auto.isChecked(), start_with_windows=False)
         self.shutting_down = False
+        self.host = self.reopen_target = None
         self.queue = deque()
         self.thread = None
         self.setWindowTitle(f"Component Importer · {project.stem}")
@@ -100,6 +102,7 @@ class Importer(QMainWindow):
         self.watcher = SessionWatch(self)
         self.setup.browse.clicked.connect(self.browse_folder)
         self.setup.refresh.clicked.connect(self.refresh_libraries)
+        self.setup.reopen.clicked.connect(self.reopen_kicad)
         self.library.editingFinished.connect(self.apply_settings)
         self.setup.libraries.activated.connect(self.apply_settings)
         self.auto.toggled.connect(self.apply_settings)
@@ -137,6 +140,12 @@ class Importer(QMainWindow):
     def browse_folder(self):
         if self.setup.choose_folder():
             self.apply_settings()
+
+    def reopen_kicad(self):
+        try:
+            reopen(self)
+        except Exception as exc:
+            QMessageBox.warning(self, "Could not reopen KiCad", str(exc))
 
     def refresh_libraries(self):
         try:
@@ -329,10 +338,19 @@ def main():
             if projects and project not in projects:
                 raise ValueError("Select one of the projects open in this KiCad session.")
         window = Importer(client, project, bool(projects), settings)
+        window.host = lifetime.host
         activation.window = lifetime.window = window
         window.show()
         window.nav.setFocus()
-        return app.exec()
+        result = app.exec()
+        if lifetime.ended and window.reopen_target and not window.host.is_running():
+            lock.release()
+            try:
+                launch_project(*window.reopen_target)
+            except OSError as error:
+                QMessageBox.warning(None, "Reopen KiCad",
+                                    f"Open {window.project} manually.\n{error}")
+        return result
     except Exception as error:
         if lifetime and lifetime.ended:
             return 0

@@ -1,0 +1,16 @@
+{
+  "identifier": "com.github.robertxdx.component-importer",
+  "name": "Component Importer",
+  "description": "Find and import components into a KiCad project.",
+  "runtime": {"type": "python", "min_version": "3.11"},
+  "actions": [{
+    "identifier": "import-components",
+    "name": "Import Components",
+    "description": "Search for parts or drop a component ZIP into the side window.",
+    "scopes": ["schematic", "pcb", "project_manager"],
+    "show-button": true,
+    "entrypoint": "importer.py",
+    "icons-light": ["icon24.png", "icon48.png"],
+    "icons-dark": ["icon24.png", "icon48.png"]
+  }]
+}

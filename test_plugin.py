@@ -15,7 +15,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent
 TEMP = tempfile.TemporaryDirectory()
 PACKAGE = Path(TEMP.name)
-with ZipFile(ROOT / "dist" / "Component-Importer-0.3.1.zip") as archive:
+with ZipFile(ROOT / "dist" / "Component-Importer-0.3.2.zip") as archive:
     archive.extractall(PACKAGE)
 sys.path.insert(0, str(PACKAGE / "plugins"))
 
@@ -93,6 +93,9 @@ class PluginTest(unittest.TestCase):
             window.setup.reopen.click()
             ask.assert_called_once()
             self.assertIsNone(window.reopen_target)
+            self.assertFalse((self.root / "sym-lib-table").exists())
+            self.assertFalse((self.root / "fp-lib-table").exists())
+            self.assertFalse((self.root / "libraries").exists())
             ask.return_value = QMessageBox.StandardButton.Yes
             window.watcher.candidates["pending"] = {}
             with self.assertRaisesRegex(ValueError, "pending"):
@@ -103,6 +106,80 @@ class PluginTest(unittest.TestCase):
                 reopen(window)
             close.assert_not_called()
         self.assertTrue(window.watcher.is_active())
+
+    def test_create_and_return_to_registered_library(self):
+        from prepare import prepare_libraries
+        from config_page import local_libraries
+        from PyQt6.QtWidgets import QMessageBox
+        for name in ("newComponents", "newComponents2"):
+            self.assertTrue(prepare_libraries(self.project, name))
+            self.assertFalse(prepare_libraries(self.project, name))
+        tables = {self.root / t: (self.root / t).read_bytes() for t in ("sym-lib-table", "fp-lib-table")}
+        self.assertEqual(local_libraries(self.root), ["newComponents", "newComponents2"])
+        window = self.window()
+        combo = window.setup.libraries
+        with patch.object(QMessageBox, "question") as ask, patch("importer.reopen") as restart:
+            window.library.setText("AnotherLibrary")
+            self.assertEqual(window.setup.reopen.text(), "Create library and reopen KiCad")
+            self.assertTrue(window.setup.reopen.isVisible())
+            self.assertFalse(window.setup.refresh.isVisible())
+            window.library.setText("newComponents2")
+            window.library.editingFinished.emit()
+            self.assertEqual(window.config.library_name, "newComponents2")
+            self.assertFalse(window.setup.reopen.isVisible())
+            self.assertTrue(window.setup.refresh.isVisible())
+            window.setup.refresh.click()
+            self.assertIn("verified in sym-lib-table and fp-lib-table", window.log.toPlainText())
+            index = combo.findText("newComponents")
+            combo.setCurrentIndex(index)
+            combo.activated.emit(index)
+            self.assertEqual(window.config.library_name, "newComponents")
+            self.assertTrue(window.setup.ready.isVisible())
+            self.assertFalse(window.setup.reopen.isVisible())
+            self.assertTrue(window.watcher.is_active())
+            ask.assert_not_called()
+            restart.assert_not_called()
+        for table, content in tables.items():
+            self.assertEqual(table.read_bytes(), content)
+        self.assertEqual(self.client.reload_library.call_count, 2)
+        self.client.reload_library.reset_mock()
+        self.make_archive()
+        window.manual.refresh_downloads(show_log=False)
+        window.manual.downloads_list.setCurrentRow(0)
+        window.manual.import_button.click()
+        self.verify_import(window, "newComponents")
+        libraries = self.root / "libraries"
+        self.assertIn('"TEST"', (libraries / "newComponents.kicad_sym").read_text())
+        self.assertNotIn('"TEST"', (libraries / "newComponents2.kicad_sym").read_text())
+        self.assertEqual(list((libraries / "newComponents2.pretty").iterdir()), [])
+
+    def test_library_setup_conflict_preserves_project(self):
+        from prepare import prepare_libraries
+        table = self.root / "fp-lib-table"
+        original = '(fp_lib_table (lib (name "Board") (type "KiCad") (uri "${OUTSIDE}/Board.pretty")))'
+        table.write_text(original)
+        with self.assertRaises(ValueError):
+            prepare_libraries(self.project, "Board")
+        self.assertEqual(table.read_text(), original)
+        self.assertFalse((self.root / "sym-lib-table").exists())
+        self.assertFalse((self.root / "libraries").exists())
+
+    def test_refresh_failure_only_offers_reopen_for_affected_library(self):
+        from prepare import prepare_libraries
+        for name in ("One", "Two"):
+            prepare_libraries(self.project, name)
+        window = self.window()
+        window.library.setText("One")
+        self.client.reload_library.side_effect = RuntimeError("Not loaded")
+        window.setup.refresh.click()
+        self.assertTrue(window.setup.reopen.isVisible())
+        self.assertEqual(window.setup.reopen.text(), "Reopen KiCad")
+        window.library.setText("Two")
+        self.assertFalse(window.setup.reopen.isVisible())
+        window.library.setText("One")
+        self.client.reload_library.side_effect = None
+        window.setup.refresh.click()
+        self.assertFalse(window.setup.reopen.isVisible())
 
     def test_veto_resumes_watcher(self):
         from PyQt6.QtWidgets import QMessageBox
@@ -152,6 +229,10 @@ with tempfile.TemporaryDirectory() as d:
     client.get_open_documents.return_value = [doc]
     events = []
     def end(host, project, handle, cancelled):
+        assert (root / 'libraries/newComponents2.kicad_sym').is_file()
+        assert (root / 'libraries/newComponents2.pretty').is_dir()
+        for table in ['sym-lib-table', 'fp-lib-table']:
+            assert (root / table).read_text().count('"newComponents2"') == 1
         events.append('close')
         host.is_running.return_value = False
     def launch(program, target):
@@ -164,6 +245,7 @@ with tempfile.TemporaryDirectory() as d:
     class Window(importer.Importer):
         def show(self):
             super().show()
+            self.library.setText("newComponents2")
             QTimer.singleShot(20, self.setup.reopen.click)
             QTimer.singleShot(4000, importer.QApplication.quit)
     api = SimpleNamespace(KiCad=Mock(return_value=client))

@@ -1,6 +1,6 @@
 # Component Importer for KiCad 11
 
-[Download Component-Importer-0.3.1.zip](https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.3.1.zip) · **Testing build** · Windows and Linux
+[Download Component-Importer-0.3.2.zip](https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.3.2.zip) · **Testing build** · Windows and Linux
 
 Import a manufacturer's ZIP or find a part through LCSC and EasyEDA. The plugin bundles the import engine and opens from KiCad's toolbar. It runs in its own window, with no desktop importer installation, startup task or tray service.
 
@@ -43,7 +43,9 @@ Closing the KiCad instance that launched the plugin also closes the importer, ev
 
 ## Library updates
 
-The importer writes project-local libraries, backups, `sym-lib-table` and `fp-lib-table`. It leaves global tables and the schematic untouched. The first import creates a new library if needed. Changing the name selects a different destination for future imports. Existing parts stay where they were imported.
+The importer writes project-local libraries, backups, `sym-lib-table` and `fp-lib-table`. It leaves global tables and the schematic untouched. To set up an empty library, type a new name under **Config → Project library**, click **Create library and reopen KiCad** and confirm. The plugin registers the symbol file and footprint folder in both project tables before requesting a normal close. No ZIP is needed. If you cancel the initial confirmation, no library is created. Cancelling the relaunch after creation leaves the library in place.
+
+To switch back to a registered library, select it from the **Library name** list or type its exact name and press Enter. It becomes the destination immediately. No restart is required. **Refresh libraries** is optional. **Reopen KiCad** is available if a live refresh fails. You can also import directly to a new name and let the first import create the library. Changing the name selects a different destination for future imports. Existing parts stay where they were imported.
 
 The log reports table verification and KiCad's live refresh separately. **Config → Refresh libraries** retries the selected library without importing a ZIP. If the editor is unavailable, open the relevant schematic or PCB editor. If KiCad 11 RC1 reports a newly created library as missing even though both tables are verified, choose **Config → Reopen KiCad** after the first import.
 

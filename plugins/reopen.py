@@ -12,6 +12,7 @@ import time
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QMessageBox
 
+from prepare import prepare_libraries
 from session import open_projects
 
 
@@ -81,11 +82,15 @@ def reopen(window):
     executable = Path(host.exe())
     if not executable.is_file() or executable.name.lower() not in ("kicad.exe", "kicad"):
         raise ValueError("Could not locate the running KiCad Project Manager.")
+    name = window.preferences().library_name
+    create = window.setup.libraries.findText(name) < 0
+    intro = (f"Create or register the project library '{name}' in both library tables, "
+             "then close KiCad and reopen " if create else "Close this KiCad session and reopen ")
     handle = manager_window(host.pid, project)
     how = ("KiCad will ask about unsaved changes before closing." if handle else
            "Close KiCad Project Manager yourself when prompted. The importer will wait for it to exit.")
     if QMessageBox.question(window, "Reopen KiCad",
-                            f"Close this KiCad session and reopen {project.name}?\n\n{how}\n\n"
+                            f"{intro}{project.name}?\n\n{how}\n\n"
                             "Click Import Components again after reopening to resume auto-import.",
                             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
                             QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
@@ -98,7 +103,13 @@ def reopen(window):
     if not project.is_file() or window.project != project or open_projects(window.client) != {project}:
         raise ValueError("Open just the selected project in KiCad before reopening.")
     window.config = window.preferences()
+    if window.config.library_name != name:
+        raise ValueError("The library name changed. Review it and try again.")
     window.save_preferences()
+    if create:
+        prepare_libraries(project, name)
+        window.setup.mark_registered(name)
+        window.log.appendPlainText(f"{name} is registered in sym-lib-table and fp-lib-table.")
     window.watcher.poll.stop()
     window.watcher.pause("Waiting for KiCad to close")
     window.reopen_target = (executable, project)

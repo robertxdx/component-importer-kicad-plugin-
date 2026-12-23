@@ -151,7 +151,7 @@ class Importer(QMainWindow):
         try:
             check_target(self.client, self.project, self.detected)
             name = self.preferences().library_name
-            self.log.appendPlainText(refresh(self.client, name, self.project.parent))
+            self.log.appendPlainText(refresh(self.client, name, self.project.parent, self.setup.refresh_result))
         except Exception as exc:
             self.log.appendPlainText(str(exc))
 
@@ -246,11 +246,9 @@ class Importer(QMainWindow):
             return
         if self.project in open_projects(self.client):
             name = self.worker.config.library_name
-            if validation.get("passed") and self.setup.libraries.findText(name) < 0:
-                current = self.library.text()
-                self.setup.libraries.addItem(name)
-                self.setup.libraries.setEditText(current)
-            self.log.appendPlainText(refresh(self.client, name, self.project.parent))
+            if validation.get("passed"):
+                self.setup.mark_registered(name)
+            self.log.appendPlainText(refresh(self.client, name, self.project.parent, self.setup.refresh_result))
         else:
             self.log.appendPlainText("Reopen the project in KiCad to refresh libraries.")
 

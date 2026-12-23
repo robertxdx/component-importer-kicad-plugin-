@@ -77,7 +77,7 @@ def reload_one(client, kind, library):
         raise ValueError(reply.error_message or f"KiCad status {code}")
 
 
-def refresh(client, library, root=None):
+def refresh(client, library, root=None, on_result=None):
     from component_importer.library_table_updater import find_project_library_path_in_table
 
     missing, failed, accepted, inactive = [], [], [], []
@@ -103,13 +103,15 @@ def refresh(client, library, root=None):
                 failed.append(f"{label} ({reason})")
     lines = []
     if missing:
-        lines.append(f"{library} missing or invalid in " + ", ".join(missing) + ". Check the library name.")
+        lines.append(f"{library} missing or invalid in " + ", ".join(missing) + ". Check the library path or create the library in Config.")
     elif root is not None:
         lines.append(f"{library} verified in sym-lib-table and fp-lib-table.")
     if accepted:
         lines.append("KiCad accepted refresh for " + " and ".join(accepted) + ".")
     if inactive:
         lines.append("Live refresh unavailable. Open " + " and ".join(inactive) + " to load the library.")
+    if on_result and (failed or len(accepted) == 2):
+        on_result(library, bool(failed))
     if failed:
         lines.append("Could not refresh " + ", ".join(failed) + ". Use Config > Reopen KiCad to load the saved tables.")
     return "\n".join(lines)

@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLin
 from component_importer import gui_design as ui
 from component_importer.library_table_updater import (
     extract_library_table_blocks, extract_quoted_table_field, find_project_library_path_in_table,
+    make_library_nickname,
 )
 
 
@@ -48,6 +49,7 @@ class ConfigPage(QWidget):
         row = QHBoxLayout()
         self.libraries = QComboBox()
         self.libraries.setEditable(True)
+        self.libraries.setCompleter(None)
         self.libraries.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         self.libraries.setAccessibleName("Project library name")
         self.library = self.libraries.lineEdit()
@@ -56,15 +58,17 @@ class ConfigPage(QWidget):
         self.refresh = ui.button("Refresh libraries", "refresh")
         row.addWidget(self.refresh)
         self.reopen = ui.button("Reopen KiCad", "external")
-        self.reopen.setToolTip("Close this KiCad session and reopen the same project")
+        self.needs_reopen = set()
+        self.library.textChanged.connect(self.update_library_action)
         row.addWidget(self.reopen)
         target.addLayout(row)
-        hint = ui.label("Choose a local library or type a new name. The first import creates both the symbol and footprint libraries.", "muted")
+        hint = ui.label("Choose an existing project library or enter a new name to create empty symbol and footprint libraries.", "muted")
         hint.setWordWrap(True)
         target.addWidget(hint)
-        self.limit = ui.label(
-            "KiCad 11 can refresh an existing library, but may miss a new library name. "
-            "After the first import, use Reopen KiCad once if the library is missing.", "setupWarning")
+        self.ready = ui.label("Already registered. You can switch to this library without reopening KiCad.", "emphasis")
+        self.ready.setWordWrap(True)
+        target.addWidget(self.ready)
+        self.limit = ui.label("", "setupWarning")
         self.limit.setWordWrap(True)
         target.addWidget(self.limit)
         layout.addWidget(card)
@@ -94,9 +98,49 @@ class ConfigPage(QWidget):
     def set_project(self, project):
         self.project_path.set_value(str(project))
         self.key = "libraries/" + quote(os.path.normcase(str(project.resolve())), safe="")
+        self.needs_reopen.clear()
         self.libraries.clear()
         self.libraries.addItems(local_libraries(project.parent))
         self.libraries.setEditText(self.options.value(self.key, self.default_library, type=str))
+
+        self.update_library_action()
+
+    def update_library_action(self):
+        raw = self.library.text().strip()
+        valid = bool(raw) and raw not in (".", "..") and not any(c in raw for c in '/\\:')
+        name = make_library_nickname(raw)
+        exists = self.libraries.findText(name) >= 0
+        pending = name in self.needs_reopen
+        self.refresh.setVisible(exists)
+        self.reopen.setVisible(not exists or pending)
+        self.reopen.setEnabled(valid)
+        self.ready.setVisible(exists and not pending)
+        self.limit.setVisible(not exists or pending)
+        if exists:
+            self.limit.setText("This library is saved on disk. Try Refresh libraries first. "
+                               "If KiCad cannot find it, reopen the project once.")
+            self.reopen.setText("Reopen KiCad")
+            self.reopen.setToolTip("Close this KiCad session and reopen the same project")
+        else:
+            self.limit.setText("KiCad 11 may need to reopen the project to recognize a new library. "
+                               "You can create it before importing any parts.")
+            self.reopen.setText("Create library and reopen KiCad")
+            self.reopen.setToolTip(f"Register {name} in both project tables before reopening KiCad")
+
+    def refresh_result(self, name, failed):
+        if failed:
+            self.needs_reopen.add(name)
+        else:
+            self.needs_reopen.discard(name)
+        self.update_library_action()
+
+    def mark_registered(self, name):
+        if self.libraries.findText(name) < 0:
+            self.needs_reopen.add(name)
+            current = self.library.text()
+            self.libraries.addItem(name)
+            self.libraries.setEditText(current)
+        self.update_library_action()
 
     def remember(self, name):
         self.options.setValue(self.key, name)

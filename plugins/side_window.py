@@ -80,7 +80,9 @@ class SideWindow:
         rect = w.RECT()
         if not ui.GetWindowRect(self.editor, ctypes.byref(rect)):
             self.timer.stop()
-            self.window.close()
+            # The editor can close while the project manager remains open.
+            # The session watcher handles KiCad shutdown.
+            self.window.pin.setChecked(False)
             return
         if ui.IsIconic(self.editor) or self.window.isMinimized():
             return

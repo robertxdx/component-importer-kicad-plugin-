@@ -14,7 +14,7 @@ REVISION = "83c22871508ae0b41a868cd2d90f93ed22260696"
 SOURCE = "https://github.com/robertxdx/component-importer-for-kicad.git"
 DESKTOP = {
     "gui_main.py", "gui_main.pyw", "gui_main_window.py", "gui_config_tab.py",
-    "gui_how_to_use_tab.py", "gui_updates.py", "gui_scan_watcher.py",
+    "gui_how_to_use_tab.py", "gui_updates.py",
     "cli.py", "startup_manager.py", "app_icon.ico", "app_icon.png",
 }
 

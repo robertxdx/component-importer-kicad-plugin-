@@ -7,7 +7,7 @@ import sys
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (
-    QApplication, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
+    QApplication, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
     QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPlainTextEdit,
     QPushButton, QScrollArea, QStackedWidget, QTabBar, QVBoxLayout, QWidget,
 )
@@ -24,6 +24,7 @@ from component_importer.gui_symbol_style_tab import SymbolStyleTab
 from component_importer.search_store import SearchStore
 from component_importer.single_instance import SingleInstanceLock
 from session import IDENTIFIER, check_target, open_projects, refresh
+from watch import SessionWatch, link_density_variants
 from side_window import SideWindow, editor_handle
 
 
@@ -88,6 +89,16 @@ class Importer(QMainWindow):
         self.library.setCursorPosition(0)
         target.addWidget(self.library)
         layout.addLayout(target)
+        controls = QHBoxLayout()
+        controls.setContentsMargins(14, 4, 12, 4)
+        self.auto = QCheckBox("Auto-import ZIPs")
+        self.auto.setChecked(True)
+        self.auto.setToolTip(f"Watch new component ZIPs in {downloads} until this window closes")
+        controls.addWidget(self.auto)
+        self.watch_status = ui.label("", "muted")
+        self.watch_status.setWordWrap(True)
+        controls.addWidget(self.watch_status, 1)
+        layout.addLayout(controls)
         self.stack = QStackedWidget()
         layout.addWidget(self.stack, 1)
         self.log = QPlainTextEdit()
@@ -123,6 +134,22 @@ class Importer(QMainWindow):
             self.pin.clicked.connect(lambda: self.toggle_pin(True))
             self.side.pin(True)
         self.recent_zips()
+        self.watcher = SessionWatch(self)
+        self.auto.toggled.connect(self.watcher.sync)
+        self.watcher.sync()
+
+    def set_project(self, project):
+        self.detected = True
+        if self.project == project:
+            return
+        self.project = project
+        self.config = replace(self.config, project_root=str(project.parent))
+        self.style_tab.config = self.config
+        self.manual.update_config(self.config)
+        self.catalog.update_config(self.config)
+        self.setWindowTitle(f"Component Importer - {project.stem}")
+        self.project_label.set_value(project.name)
+        self.log.appendPlainText(f"Target project: {project}")
 
     def recent_zips(self):
         self.manual.refresh_downloads(show_log=False)
@@ -253,14 +280,15 @@ class Importer(QMainWindow):
             raise ValueError("Enter a project library name without path separators.")
         return replace(self.style_tab.build_config_from_fields(), library_name=name)
 
-    def enqueue(self, path, part=None):
+    def enqueue(self, path, part=None, *, automatic=False):
         try:
             config = self.preferences()
             errors = validate_gui_config(config)
             if errors:
                 raise ValueError("\n".join(errors))
             self.library.setText(config.library_name)
-            self.queue.append((path, part or infer_part_name_from_zip(path), config))
+            self.watcher.mark_known(path)
+            self.queue.append((path, part or infer_part_name_from_zip(path), config, automatic))
         except Exception as error:
             self.log.appendPlainText(str(error))
             return
@@ -275,7 +303,12 @@ class Importer(QMainWindow):
             self.queue.clear()
             self.log.appendPlainText(f"Import cancelled. {error}")
             return
-        path, part, config = self.queue.popleft()
+        path, part, config, automatic = self.queue.popleft()
+        if automatic and (not self.auto.isChecked() or self.watcher.project != self.project
+                          or open_projects(self.client) != {self.project}):
+            self.log.appendPlainText("Skipped automatic import because the target changed.")
+            self.start_next()
+            return
         self.log.appendPlainText(f"Importing {part} into {config.library_name}…")
         self.worker = ImportComponentWorker(path, part, config)
         self.thread = QThread(self)
@@ -290,6 +323,16 @@ class Importer(QMainWindow):
         self.thread.start()
 
     def completed(self, result, validation, output):
+        if not validation.get("passed"):
+            try:
+                if link_density_variants(result):
+                    from component_importer.import_validator import validate_imported_part
+                    from component_importer.gui_import_worker import build_compact_import_log
+                    validation = validate_imported_part(project_root=self.project.parent,
+                                                        result=result, library_name=self.worker.config.library_name)
+                    output = build_compact_import_log(result, validation, self.worker.part_name)
+            except Exception as error:
+                self.log.appendPlainText(f"Model link error: {error}")
         self.log.appendPlainText(output)
         if not validation.get("passed"):
             self.log.appendPlainText("Validation failed. Check the project libraries.")
@@ -313,6 +356,8 @@ class Importer(QMainWindow):
         except (ValueError, OSError) as exc:
             QMessageBox.warning(self, "Could not save preferences", str(exc))
         self.catalog.cancel_request()
+        self.watcher.poll.stop()
+        self.watcher.stop()
         self.side.timer.stop()
         event.accept()
 
@@ -325,7 +370,7 @@ def main():
     lock = None
     try:
         from kipy import KiCad
-        client = KiCad(client_name=IDENTIFIER)
+        client = KiCad(client_name=IDENTIFIER, timeout_ms=900)
         client.ping()
         settings = Path(client.get_plugin_settings_path(IDENTIFIER))
         if not settings.is_absolute():
@@ -333,7 +378,7 @@ def main():
         settings.mkdir(parents=True, exist_ok=True)
         lock = SingleInstanceLock(settings / "importer.lock")
         if not lock.acquire():
-            raise RuntimeError("Close the existing Component Importer panel and retry.")
+            raise RuntimeError("Component Importer is already running. Restore it from the taskbar.")
         projects = open_projects(client)
         if len(projects) == 1:
             project = next(iter(projects))

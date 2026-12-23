@@ -14,7 +14,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent
 TEMP = tempfile.TemporaryDirectory()
 PACKAGE = Path(TEMP.name)
-with ZipFile(ROOT / "dist" / "Component-Importer-0.1.0.zip") as archive:
+with ZipFile(ROOT / "dist" / "Component-Importer-0.2.0.zip") as archive:
     archive.extractall(PACKAGE)
 sys.path.insert(0, str(PACKAGE / "plugins"))
 
@@ -85,7 +85,7 @@ class PluginTest(unittest.TestCase):
         self.assertFalse((self.root / "sym-lib-table").exists())
         self.assertFalse((self.root / "fp-lib-table").exists())
 
-    def test_import(self):
+    def make_archive(self):
         archive = self.root / "TEST.zip"
         with ZipFile(archive, "w") as out:
             out.writestr("TEST.kicad_sym", """(kicad_symbol_lib
@@ -100,9 +100,74 @@ class PluginTest(unittest.TestCase):
               (model "TEST.step" (offset (xyz 0 0 0)) (scale (xyz 1 1 1))
               (rotate (xyz 0 0 0))))""")
             out.writestr("TEST.step", "test model")
+        return archive
+
+    def test_manual(self):
+        self.make_archive()
         window = self.window()
         window.results.setCurrentRow(0)
         window.add.click()
+        self.verify_import(window)
+
+    def test_new_download_only(self):
+        window = self.window()
+        window.showMinimized()
+        window.watcher.stable_delay_seconds = 0
+        self.make_archive()
+        window.watcher.scan_for_new_zip_candidates()
+        window.watcher.check_candidates()
+        self.verify_import(window)
+        self.assertFalse(window.watcher.candidates)
+
+    def test_no_backlog_or_unrelated_imports(self):
+        archive = self.make_archive()
+        window = self.window()
+        self.assertIn(str(archive.resolve()), window.watcher.known_files)
+        with ZipFile(self.root / "other.zip", "w") as out:
+            out.writestr("photo.png", "sample")
+        window.watcher.stable_delay_seconds = 0
+        window.watcher.scan_for_new_zip_candidates()
+        window.watcher.check_candidates()
+        self.assertIsNone(window.thread)
+        self.assertFalse((self.root / "sym-lib-table").exists())
+        window.auto.setChecked(False)
+        self.assertFalse(window.watcher.is_active())
+
+    def test_switch_during_download(self):
+        window = self.window()
+        self.make_archive()
+        window.watcher.scan_for_new_zip_candidates()
+        self.assertTrue(window.watcher.candidates)
+        previous = self.client.get_open_documents(1)[0]
+        other = self.root / "new"
+        other.mkdir()
+        target = other / "next.kicad_pro"
+        target.write_text("{}")
+        new = SimpleNamespace(project=SimpleNamespace(path=str(other), name="next"))
+        self.client.get_open_documents.side_effect = lambda kind: [previous, new]
+        window.watcher.sync()
+        self.assertFalse(window.watcher.is_active())
+        self.assertFalse(window.watcher.candidates)
+        self.client.get_open_documents.side_effect = lambda kind: [new]
+        window.watcher.sync()
+        self.assertTrue(window.watcher.is_active())
+        self.assertEqual(window.project, target.resolve())
+        self.assertEqual(Path(window.preferences().project_root), other.resolve())
+        self.assertFalse(window.watcher.candidates)
+        self.assertIsNone(window.thread)
+
+    def test_model_matching(self):
+        from watch import link_density_variants
+        paths = [self.root / (name + ".kicad_mod") for name in ("PWP16_TEX", "PWP16_TEX-L")]
+        for path in paths:
+            path.write_text('(footprint "Test")')
+        result = {"footprints": paths, "models_3d": ["PWP0032D.stp"]}
+        self.assertFalse(link_density_variants(result))
+        result["models_3d"] = ["PWP0016D.stp"]
+        self.assertTrue(link_density_variants(result))
+        self.assertTrue(all("PWP0016D.stp" in path.read_text() for path in paths))
+
+    def verify_import(self, window):
         deadline = time.monotonic() + 10
         while window.thread and time.monotonic() < deadline:
             APP.processEvents()

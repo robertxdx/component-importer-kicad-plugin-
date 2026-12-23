@@ -1,6 +1,6 @@
 # Component Importer for KiCad 11
 
-[Download Component-Importer-0.1.0.zip](https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.1.0.zip) · **Testing build** · Windows and Linux
+[Download Component-Importer-0.2.0.zip](https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.2.0.zip) · **Testing build** · Windows and Linux
 
 Import a manufacturer's ZIP or find a part through LCSC and EasyEDA. The plugin bundles the import engine and opens from KiCad's toolbar. It runs in its own window, with no desktop importer installation, startup task or tray service.
 
@@ -15,9 +15,20 @@ For KiCad 9 and 10, use the [standalone importer](https://github.com/robertxdx/c
 
 If the button is missing, check the selected interpreter, internet access and plugin diagnostics. KiCad maintains a separate Python environment for each plugin. Installing packages into your system interpreter does not populate that environment.
 
-## Import
+## Automatic import from Ultra Librarian and other suppliers
 
-- Check the project and library name at the top. If KiCad cannot identify a single project, select the target `.kicad_pro` file. Close and reopen the importer when changing projects.
+1. Open a saved schematic or board in KiCad 11. Click **Import Components** once per session.
+2. Check the project and library shown at the top. **Auto-import ZIPs** starts enabled. Wait for **Watching Downloads** and minimize the importer. Closing the window stops the watcher. There is no Windows startup entry.
+3. Download a KiCad component ZIP to the folder shown in the log. Leave it zipped. After about four seconds of stable file size the plugin checks the archive and queues it for import.
+4. In the schematic, press **A** and search for the part in the target library. If KiCad has not picked up a new library, reopen the project.
+
+The watcher imports new ZIPs containing one KiCad symbol library and at least one footprint. It skips archives containing KiCad projects, boards or schematics. Existing files are ignored. Use manual import for older downloads or other layouts. Any supplier can produce a matching ZIP, so turn off auto-import before downloading untrusted files.
+
+When switching projects, wait for the displayed project and watch status to update before downloading. The watcher pauses if IPC reports zero or multiple projects. It sees only the KiCad instance that launched the plugin. Avoid running multiple watchers on the same Downloads folder.
+
+## Manual import
+
+- Check the project and library name at the top. If KiCad cannot identify a single project, select the target `.kicad_pro` file. This manual selection alone does not enable automatic import.
 - Use **Quick** to search by specifications, part number or LCSC code. Pick a result and click **Import selected part**. **Catalog** includes previews, favorites and BOM tools. Online searches and downloads contact JLCSearch, LCSC and EasyEDA.
 - Drop a ZIP, browse for one or use **ZIP** for recent downloads. Use trusted archives. The importer writes project-local libraries, backups and library tables. It does not place symbols onto a schematic or edit global library tables.
 - Review the log for validation errors. The plugin requests a library refresh when KiCad reports the project. Reopen the project if new libraries are missing.

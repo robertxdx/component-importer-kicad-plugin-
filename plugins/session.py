@@ -55,7 +55,16 @@ def refresh(client, library):
     failed = []
     for kind, label in ((LT_SYMBOL, "symbols"), (LT_FOOTPRINT, "footprints")):
         try:
-            client.reload_library(kind, LTS_PROJECT, [library])
+            if hasattr(client, "reload_library"):
+                client.reload_library(kind, LTS_PROJECT, [library])
+            else:
+                # kicad-python 0.9.3 ships KiCad 11 messages without a wrapper.
+                from kipy.proto.common.commands.library_commands_pb2 import ReloadLibrary
+                from kipy.proto.common.types.library_types_pb2 import LibraryCommandStatus
+                request = ReloadLibrary(type=kind, scope=LTS_PROJECT, nickname=[library])
+                status = client._client.send(request, LibraryCommandStatus)
+                if status.code != LibraryCommandStatus.LCS_OK:
+                    failed.append(label)
         except Exception:
             failed.append(label)
     if failed:

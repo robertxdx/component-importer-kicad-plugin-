@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import time
 from types import SimpleNamespace
@@ -14,7 +15,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent
 TEMP = tempfile.TemporaryDirectory()
 PACKAGE = Path(TEMP.name)
-with ZipFile(ROOT / "dist" / "Component-Importer-0.2.0.zip") as archive:
+with ZipFile(ROOT / "dist" / "Component-Importer-0.2.1.zip") as archive:
     archive.extractall(PACKAGE)
 sys.path.insert(0, str(PACKAGE / "plugins"))
 
@@ -47,6 +48,51 @@ class PluginTest(unittest.TestCase):
         APP.processEvents()
         self.addCleanup(window.close)
         return window
+
+    def test_second_launch_restores_minimized_window(self):
+        from activation import Activation
+        from component_importer.single_instance import SingleInstanceLock
+        window = self.window()
+        lock = SingleInstanceLock(self.settings / "importer.lock")
+        self.assertTrue(lock.acquire())
+        self.addCleanup(lock.release)
+        activation = Activation(self.settings)
+        activation.window = window
+        activation.listen()
+        self.addCleanup(activation.close)
+        window.query.setText("DRV101F")
+        original_watcher = window.watcher
+        for minimize in (True, False):
+            if minimize:
+                window.showMinimized()
+                APP.processEvents()
+                self.assertTrue(window.isMinimized())
+            else:
+                window.hide()
+            code = """
+import sys
+from pathlib import Path
+from PyQt6.QtCore import QCoreApplication
+from activation import Activation
+from component_importer.single_instance import SingleInstanceLock
+app = QCoreApplication([])
+prefs = Path(sys.argv[1])
+assert not SingleInstanceLock(prefs / 'importer.lock').acquire()
+assert Activation(prefs).request()
+"""
+            process = subprocess.Popen(
+                [sys.executable, "-c", code, str(self.settings)], cwd=PACKAGE / "plugins",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            deadline = time.monotonic() + 10
+            while process.poll() is None and time.monotonic() < deadline:
+                APP.processEvents()
+                time.sleep(.01)
+            self.assertEqual(process.wait(timeout=2), 0)
+            self.assertTrue(window.isVisible())
+            self.assertFalse(window.isMinimized())
+            self.assertEqual(window.query.text(), "DRV101F")
+            self.assertIs(window.watcher, original_watcher)
+            self.assertTrue(window.watcher.is_active())
 
     def test_archive(self):
         import component_importer

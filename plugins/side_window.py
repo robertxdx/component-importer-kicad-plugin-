@@ -67,10 +67,7 @@ class SideWindow:
                 self.window.setGeometry(rect.right() - self.window.width() - 12,
                                         rect.top() + 40, self.window.width(), rect.height() - 90)
             return
-        ui = ctypes.windll.user32
-        # Set the owner of our own top-level window. Never modify KiCad's window.
-        ui.SetWindowLongPtrW(w.HWND(int(self.window.winId())), -8,
-                            self.editor if enabled else w.HWND())
+        # Follow geometry only. Owned windows lose their taskbar button when minimized.
         if enabled:
             self.follow()
             self.timer.start()

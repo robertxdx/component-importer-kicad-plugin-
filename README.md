@@ -1,12 +1,14 @@
 # Component Importer for KiCad 11
 
-[Download Component-Importer-0.2.0.zip](https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.2.0.zip) · **Testing build** · Windows and Linux
+[Download Component-Importer-0.2.1.zip](https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.2.1.zip) · **Testing build** · Windows and Linux
 
 Import a manufacturer's ZIP or find a part through LCSC and EasyEDA. The plugin bundles the import engine and opens from KiCad's toolbar. It runs in its own window, with no desktop importer installation, startup task or tray service.
 
 For KiCad 9 and 10, use the [standalone importer](https://github.com/robertxdx/component-importer-for-kicad).
 
 ## Install
+
+Upgrading from 0.2.0 with a missing window? Close all KiCad windows after saving your work. Wait for the old watcher to exit before installing the update. The new importer keeps its own taskbar entry even when pinned.
 
 1. Download the package linked above. Leave it zipped. GitHub's **Code → Download ZIP** contains the development repository and cannot be installed in PCM.
 2. In KiCad 11, enable the IPC API in **Preferences → Preferences → Plugins**. Select a Python 3.11 or newer interpreter with pip and venv support.
@@ -17,7 +19,7 @@ If the button is missing, check the selected interpreter, internet access and pl
 
 ## Automatic import from Ultra Librarian and other suppliers
 
-1. Open a saved schematic or board in KiCad 11. Click **Import Components** once per session.
+1. Open a saved schematic or board in KiCad 11. Click **Import Components** once per session. Click it again to restore the running importer without interrupting auto-import.
 2. Check the project and library shown at the top. **Auto-import ZIPs** starts enabled. Wait for **Watching Downloads** and minimize the importer. Closing the window stops the watcher. There is no Windows startup entry.
 3. Download a KiCad component ZIP to the folder shown in the log. Leave it zipped. After about four seconds of stable file size the plugin checks the archive and queues it for import.
 4. In the schematic, press **A** and search for the part in the target library. If KiCad has not picked up a new library, reopen the project.

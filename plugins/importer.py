@@ -23,6 +23,7 @@ from component_importer.gui_style import apply_theme
 from component_importer.gui_symbol_style_tab import SymbolStyleTab
 from component_importer.search_store import SearchStore
 from component_importer.single_instance import SingleInstanceLock
+from activation import Activation, set_taskbar_identity
 from session import IDENTIFIER, check_target, open_projects, refresh
 from watch import SessionWatch, link_density_variants
 from side_window import SideWindow, editor_handle
@@ -363,11 +364,12 @@ class Importer(QMainWindow):
 
 
 def main():
+    set_taskbar_identity()
     hwnd = editor_handle()
     app = QApplication(sys.argv)
     app.setApplicationName("Component Importer")
     app.setWindowIcon(QIcon(str(Path(__file__).with_name("icon48.png"))))
-    lock = None
+    lock = activation = None
     try:
         from kipy import KiCad
         client = KiCad(client_name=IDENTIFIER, timeout_ms=900)
@@ -377,8 +379,16 @@ def main():
             raise ValueError("KiCad did not supply a plugin settings directory.")
         settings.mkdir(parents=True, exist_ok=True)
         lock = SingleInstanceLock(settings / "importer.lock")
+        activation = Activation(settings)
         if not lock.acquire():
-            raise RuntimeError("Component Importer is already running. Restore it from the taskbar.")
+            if activation.request():
+                return 0
+            raise RuntimeError(
+                "Could not reach the running importer. If upgrading from 0.2.0, "
+                "save your work, close all KiCad windows and wait for the old watcher "
+                "to exit. Otherwise check write access to the plugin settings folder."
+            )
+        activation.listen()
         projects = open_projects(client)
         if len(projects) == 1:
             project = next(iter(projects))
@@ -391,6 +401,7 @@ def main():
             if projects and project not in projects:
                 raise ValueError("Select one of the projects open in this KiCad session.")
         window = Importer(client, project, bool(projects), settings, hwnd)
+        activation.window = window
         window.show()
         window.query.setFocus()
         return app.exec()
@@ -398,6 +409,8 @@ def main():
         QMessageBox.critical(None, "Component Importer", str(error))
         return 1
     finally:
+        if activation:
+            activation.close()
         if lock:
             lock.release()
 

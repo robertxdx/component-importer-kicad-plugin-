@@ -1,6 +1,6 @@
 # Component Importer for KiCad 11
 
-[Download Component-Importer-0.2.2.zip](https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.2.2.zip) · **Testing build** · Windows and Linux
+[Download Component-Importer-0.3.0.zip](https://github.com/robertxdx/component-importer-kicad-plugin-/raw/refs/heads/main/packages/Component-Importer-0.3.0.zip) · **Testing build** · Windows and Linux
 
 Import a manufacturer's ZIP or find a part through LCSC and EasyEDA. The plugin bundles the import engine and opens from KiCad's toolbar. It runs in its own window, with no desktop importer installation, startup task or tray service.
 
@@ -8,7 +8,11 @@ For KiCad 9 and 10, use the [standalone importer](https://github.com/robertxdx/c
 
 ## Install
 
-Upgrading from 0.2.0 with a missing window? Close all KiCad windows after saving your work. Wait for the old watcher to exit before installing the update. The new importer keeps its own taskbar entry even when pinned.
+**Upgrading from 0.2.0 on Windows**
+
+Close the old importer before upgrading. A minimized 0.2.0 window can stay hidden after KiCad exits. If you see **Could not reach the running importer**, wait for any active import to finish. Open **Resource Monitor** (Win + R, `resmon`), select **CPU** and search **Associated Handles** for `importer.lock`. Find the `pythonw.exe` row whose path ends in `com.github.robertxdx.component-importer\importer.lock`. Use its current PID in `taskkill /PID <PID> /FI "IMAGENAME eq pythonw.exe"` to request a normal close. Leave out `/F` so an active import can finish.
+
+If you cannot identify the old process or it stays open, save your work and restart Windows once. Leave the lock file in place. If the update is already installed, click **Import Components** again without reinstalling. The new importer keeps its own taskbar entry.
 
 1. Download the package linked above. Leave it zipped. GitHub's **Code → Download ZIP** contains the development repository and cannot be installed in PCM.
 2. In KiCad 11, enable the IPC API in **Preferences → Preferences → Plugins**. Select a Python 3.11 or newer interpreter with pip and venv support.
@@ -20,23 +24,28 @@ If the button is missing, check the selected interpreter, internet access and pl
 ## Automatic import from Ultra Librarian and other suppliers
 
 1. Open a saved schematic or board in KiCad 11. Click **Import Components** once per session. Click it again to restore the running importer without interrupting auto-import.
-2. Check the project and library shown at the top. **Auto-import ZIPs** starts enabled. Wait for **Watching Downloads** and minimize the importer. Closing the window stops the watcher. There is no Windows startup entry.
-3. Download a KiCad component ZIP to the folder shown in the log. Leave it zipped. After about four seconds of stable file size the plugin checks the archive and queues it for import.
+2. In **Config**, select an existing project library or type a new name. The plugin remembers the name for each project. Click **Browse** to choose a watch folder. The folder and **Auto-import new ZIPs from the watch folder** checkbox apply across projects. Auto-import starts enabled on the first run.
+3. Wait for **Watching** and minimize the importer. Download a KiCad component ZIP to the selected folder. Leave it zipped. After about four seconds of stable file size the plugin checks the archive and queues it for import.
 4. In the schematic, press **A** and search for the part in the target library. If KiCad has not picked up a new library, reopen the project.
 
 The watcher imports new ZIPs containing one KiCad symbol library and at least one footprint. It skips archives containing KiCad projects, boards or schematics. Existing files are ignored. Use manual import for older downloads or other layouts. Any supplier can produce a matching ZIP, so turn off auto-import before downloading untrusted files.
 
-When switching projects, wait for the displayed project and watch status to update before downloading. The watcher pauses if IPC reports zero or multiple projects. It sees only the KiCad instance that launched the plugin. Avoid running multiple watchers on the same Downloads folder.
+When switching projects, wait for the displayed project and watch status to update before downloading. The watcher pauses if IPC reports zero or multiple projects. It sees only the KiCad instance that launched the plugin. Avoid running multiple watchers on the same watch folder.
 
 Closing the KiCad instance that launched the plugin also closes the importer, even when minimized or paused. Closing just one editor leaves it available while the same KiCad process runs. On shutdown it stops monitoring Downloads, drops queued jobs and lets an active library write finish. An active download may finish in the background without starting an import.
 
 ## Manual import
 
-- Check the project and library name at the top. If KiCad cannot identify a single project, select the target `.kicad_pro` file. This manual selection alone does not enable automatic import.
-- Use **Quick** to search by specifications, part number or LCSC code. Pick a result and click **Import selected part**. **Catalog** includes previews, favorites and BOM tools. Online searches and downloads contact JLCSearch, LCSC and EasyEDA.
-- Drop a ZIP, browse for one or use **ZIP** for recent downloads. Use trusted archives. The importer writes project-local libraries, backups and library tables. It does not place symbols onto a schematic or edit global library tables.
-- Review the log for validation errors. The plugin requests a library refresh when KiCad reports the project. Reopen the project if new libraries are missing.
-- On Windows, **Pin** follows the foreground KiCad editor when detected. On a maximized editor the tool floats over its edge. **Align** moves the tool to the screen edge when editor tracking is unavailable. This is a separate window, not a docked KiCad pane.
+- Check **Config** for the target project. If KiCad cannot identify a single project, select the target `.kicad_pro` file. This manual selection alone does not enable automatic import.
+- Use **LCSC Search** to search by specification, part number or LCSC code. Pick a result and import it to KiCad. Previews, favorites and BOM tools are available here. Online searches and downloads contact JLCSearch, LCSC and EasyEDA.
+- In **Manual Import**, browse for a ZIP or select one from the watch folder. You can also drop a ZIP onto the window. Use trusted archives.
+- Use **Style** to configure how imported symbols look.
+
+## Library updates
+
+The importer writes project-local libraries, backups, `sym-lib-table` and `fp-lib-table`. It leaves global tables and the schematic untouched. The first import creates a new library if needed. Changing the name selects a different destination for future imports. Existing parts stay where they were imported.
+
+The log reports table verification and KiCad's live refresh separately. **Config → Refresh libraries** retries the selected library without importing a ZIP. If the editor is unavailable, open the relevant schematic or PCB editor. If KiCad 11 RC1 reports a newly created library as missing even though both tables are verified, save your work and reopen the project once. Select an existing project library to avoid creating an extra table entry.
 
 ## Development
 

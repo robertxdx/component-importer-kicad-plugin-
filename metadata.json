@@ -2,14 +2,14 @@
   "$schema": "https://go.kicad.org/pcm/schemas/v1",
   "name": "Component Importer",
   "description": "Search for parts and import component ZIPs into the open KiCad project.",
-  "description_full": "Watch Downloads for new component ZIPs during a KiCad session, search LCSC, download EasyEDA CAD files or drop a ZIP into the side window. Import symbols, footprints, 3D models and datasheets into project libraries. Requires KiCad 11 IPC and a Python interpreter with internet access for initial setup.",
+  "description_full": "Watch a selected folder for new component ZIPs during a KiCad session, search LCSC, download EasyEDA CAD files or import ZIPs manually. Import symbols, footprints, 3D models and datasheets into project libraries. Requires KiCad 11 IPC and a Python interpreter with internet access for initial setup.",
   "identifier": "com.github.robertxdx.component-importer",
   "type": "plugin",
   "author": {"name": "RTR Tech Labs", "contact": {"web": "https://github.com/robertxdx"}},
   "license": "MIT",
   "resources": {"GitHub": "https://github.com/robertxdx/component-importer-kicad-plugin-"},
   "versions": [{
-    "version": "0.2.2", "status": "testing", "runtime": "ipc",
+    "version": "0.3.0", "status": "testing", "runtime": "ipc",
     "kicad_version": "11.0", "platforms": ["windows", "linux"]
   }]
 }

@@ -6,7 +6,7 @@
   "actions": [{
     "identifier": "import-components",
     "name": "Import Components",
-    "description": "Search for parts or drop a component ZIP into the side window.",
+    "description": "Configure a watch folder, search LCSC or import a component ZIP.",
     "scopes": ["schematic", "pcb", "project_manager"],
     "show-button": true,
     "entrypoint": "importer.py",

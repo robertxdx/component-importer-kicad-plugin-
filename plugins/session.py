@@ -51,22 +51,65 @@ def check_target(client, project, detected):
         raise ValueError("The active project changed. Reopen Component Importer in KiCad.")
 
 
-def refresh(client, library):
-    failed = []
-    for kind, label in ((LT_SYMBOL, "symbols"), (LT_FOOTPRINT, "footprints")):
+def reload_one(client, kind, library):
+    if hasattr(client, "reload_library"):
+        reply = client.reload_library(kind, LTS_PROJECT, [library])
+    else:
+        from kipy.proto.common.commands.library_commands_pb2 import (
+            GetLibraryItems, LibraryItemsResponse, ReloadLibrary,
+        )
+        from kipy.proto.common.types.library_types_pb2 import LibraryCommandStatus
+
+        command = ReloadLibrary(type=kind, scope=LTS_PROJECT, nickname=[library])
         try:
-            if hasattr(client, "reload_library"):
-                client.reload_library(kind, LTS_PROJECT, [library])
+            reply = client._client.send(command, LibraryCommandStatus)
+        except Exception as error:
+            if "no handler available" not in str(error).lower():
+                raise
+            # RC1 can defer initializing the adapter until the first item query.
+            client._client.send(GetLibraryItems(type=kind, nickname=library), LibraryItemsResponse)
+            reply = client._client.send(command, LibraryCommandStatus)
+    # IPC transport success doesn't mean the nickname exists in the live table.
+    if reply is False:
+        raise ValueError("Refresh declined")
+    code = getattr(reply, "code", None)
+    if isinstance(code, int) and code != 1:  # LibraryCommandStatus.LCS_OK
+        raise ValueError(reply.error_message or f"KiCad status {code}")
+
+
+def refresh(client, library, root=None):
+    from component_importer.library_table_updater import find_project_library_path_in_table
+
+    missing, failed, accepted, inactive = [], [], [], []
+    for kind, table, label in ((LT_SYMBOL, "sym-lib-table", "symbols"),
+                               (LT_FOOTPRINT, "fp-lib-table", "footprints")):
+        if root is not None:
+            try:
+                path = find_project_library_path_in_table(root, table, library)
+                if not path or not (path.is_file() if kind == LT_SYMBOL else path.is_dir()):
+                    missing.append(table)
+                    continue
+            except (OSError, ValueError) as error:
+                missing.append(f"{table} ({error})")
+                continue
+        try:
+            reload_one(client, kind, library)
+            accepted.append(label)
+        except Exception as error:
+            reason = str(error)
+            if "no handler available" in reason.lower():
+                inactive.append("Schematic Editor" if kind == LT_SYMBOL else "PCB Editor")
             else:
-                # kicad-python 0.9.3 ships KiCad 11 messages without a wrapper.
-                from kipy.proto.common.commands.library_commands_pb2 import ReloadLibrary
-                from kipy.proto.common.types.library_types_pb2 import LibraryCommandStatus
-                request = ReloadLibrary(type=kind, scope=LTS_PROJECT, nickname=[library])
-                status = client._client.send(request, LibraryCommandStatus)
-                if status.code != LibraryCommandStatus.LCS_OK:
-                    failed.append(label)
-        except Exception:
-            failed.append(label)
+                failed.append(f"{label} ({reason})")
+    lines = []
+    if missing:
+        lines.append(f"{library} missing or invalid in " + ", ".join(missing) + ". Check the library name.")
+    elif root is not None:
+        lines.append(f"{library} verified in sym-lib-table and fp-lib-table.")
+    if accepted:
+        lines.append("KiCad accepted refresh for " + " and ".join(accepted) + ".")
+    if inactive:
+        lines.append("Live refresh unavailable. Open " + " and ".join(inactive) + " to load the library.")
     if failed:
-        return "Reopen the KiCad project to refresh " + " and ".join(failed) + "."
-    return "KiCad library refresh requested."
+        lines.append("Could not refresh " + ", ".join(failed) + ". Reopen the project to load the saved tables.")
+    return "\n".join(lines)

@@ -15,7 +15,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parent
 TEMP = tempfile.TemporaryDirectory()
 PACKAGE = Path(TEMP.name)
-with ZipFile(ROOT / "dist" / "Component-Importer-0.2.2.zip") as archive:
+with ZipFile(ROOT / "dist" / "Component-Importer-0.3.0.zip") as archive:
     archive.extractall(PACKAGE)
 sys.path.insert(0, str(PACKAGE / "plugins"))
 
@@ -39,6 +39,14 @@ class PluginTest(unittest.TestCase):
         doc = SimpleNamespace(project=SimpleNamespace(path=str(self.root), name="Board"))
         self.client.get_open_documents.side_effect = lambda kind: [doc] if kind in (1, 3) else []
 
+    @staticmethod
+    def dispose(window):
+        from PyQt6.QtCore import QEvent
+        window.close()
+        APP.processEvents()
+        window.deleteLater()
+        APP.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
     def window(self):
         config = GuiConfig(downloads_folder=str(self.root), project_root="stale",
                            import_to_global_library=True, auto_import_enabled=True)
@@ -46,8 +54,34 @@ class PluginTest(unittest.TestCase):
         window = Importer(self.client, self.project, True, self.settings)
         window.show()
         APP.processEvents()
-        self.addCleanup(window.close)
+        self.addCleanup(self.dispose, window)
         return window
+
+    def test_upgrade_with_pending_restore_request(self):
+        from activation import Activation
+        from component_importer.single_instance import SingleInstanceLock
+        self.settings.mkdir()
+        path = self.settings / "importer.lock"
+        legacy = SingleInstanceLock(path)
+        self.assertTrue(legacy.acquire())
+        self.addCleanup(legacy.release)
+        lock = SingleInstanceLock(path)
+        self.assertFalse(lock.acquire())
+        activation = Activation(self.settings)
+        activation.marker.touch()
+        legacy.release()
+        self.assertTrue(lock.acquire())
+        self.addCleanup(lock.release)
+        activation.listen()
+        self.addCleanup(activation.close)
+        activation.window = self.window()
+        deadline = time.monotonic() + 3
+        while activation.marker.exists() and time.monotonic() < deadline:
+            APP.processEvents()
+            time.sleep(.01)
+        self.assertFalse(activation.marker.exists())
+        self.assertTrue(activation.window.isVisible())
+        self.assertTrue(activation.window.watcher.is_active())
 
     def test_second_launch_restores_minimized_window(self):
         from activation import Activation
@@ -60,7 +94,7 @@ class PluginTest(unittest.TestCase):
         activation.window = window
         activation.listen()
         self.addCleanup(activation.close)
-        window.query.setText("DRV101F")
+        window.catalog.query_edit.setText("DRV101F")
         original_watcher = window.watcher
         for minimize in (True, False):
             if minimize:
@@ -90,7 +124,7 @@ assert Activation(prefs).request()
             self.assertEqual(process.wait(timeout=2), 0)
             self.assertTrue(window.isVisible())
             self.assertFalse(window.isMinimized())
-            self.assertEqual(window.query.text(), "DRV101F")
+            self.assertEqual(window.catalog.query_edit.text(), "DRV101F")
             self.assertIs(window.watcher, original_watcher)
             self.assertTrue(window.watcher.is_active())
 
@@ -166,6 +200,72 @@ assert Activation(prefs).request()
         for name in [action["entrypoint"], *action["icons-light"], *action["icons-dark"]]:
             self.assertTrue((PACKAGE / "plugins" / name).is_file())
 
+    def test_new_folder_and_library(self):
+        window = self.window()
+        window.library.setText("Board Parts")
+        window.library.editingFinished.emit()
+        self.assertEqual(window.library.text(), "Board_Parts")
+        self.make_archive()
+        window.watcher.scan_for_new_zip_candidates()
+        self.assertTrue(window.watcher.candidates)
+        folder = self.root / "Supplier"
+        folder.mkdir()
+        (folder / "existing.zip").write_bytes((self.root / "TEST.zip").read_bytes())
+        with patch("config_page.QFileDialog.getExistingDirectory", return_value=str(folder)):
+            window.setup.browse.click()
+        self.assertEqual(window.watcher.folder, folder)
+        self.assertFalse(window.watcher.candidates)
+        self.assertIn(str((folder / "existing.zip").resolve()), window.watcher.known_files)
+        self.assertEqual(window.catalog.downloads_folder, str(folder))
+        self.assertEqual(window.manual.zip_files, [folder / "existing.zip"])
+        window.auto.click()
+        self.assertFalse(window.watcher.is_active())
+        window.close()
+        reopened = Importer(self.client, self.project, True, self.settings)
+        self.addCleanup(self.dispose, reopened)
+        self.assertEqual(reopened.library.text(), "Board_Parts")
+        self.assertEqual(reopened.setup.folder.text(), str(folder))
+        self.assertFalse(reopened.auto.isChecked())
+        self.assertFalse(reopened.watcher.is_active())
+        reopened.auto.click()
+        self.assertTrue(reopened.watcher.is_active())
+        self.assertFalse(reopened.watcher.candidates)
+        (folder / "new.zip").write_bytes((self.root / "TEST.zip").read_bytes())
+        reopened.watcher.stable_delay_seconds = 0
+        reopened.watcher.scan_for_new_zip_candidates()
+        reopened.watcher.check_candidates()
+        self.verify_import(reopened, "Board_Parts")
+        self.assertIn("verified in sym-lib-table and fp-lib-table", reopened.log.toPlainText())
+        from config_page import local_libraries
+        self.assertEqual(local_libraries(self.root), ["Board_Parts"])
+        reopened.setup.refresh.click()
+        self.assertEqual(self.client.reload_library.call_count, 4)
+
+    def test_library_name_follows_project(self):
+        window = self.window()
+        window.library.setText("FirstBoard")
+        window.library.editingFinished.emit()
+        window.auto.setChecked(False)
+        other = self.root / "second.kicad_pro"
+        other.write_text("{}")
+        window.set_project(other)
+        self.assertEqual(window.library.text(), "Project_Components")
+        window.set_project(self.project)
+        self.assertEqual(window.library.text(), "FirstBoard")
+
+    def test_rejected_reload_is_not_reported_as_success(self):
+        self.client.reload_library.side_effect = [
+            SimpleNamespace(code=2, error_message="Library not found"),
+            SimpleNamespace(code=1, error_message=""),
+        ]
+        message = refresh(self.client, "New")
+        self.assertIn("Library not found", message)
+        self.assertIn("Reopen", message)
+        self.assertIn("accepted refresh for footprints", message)
+        self.assertNotIn("accepted refresh for symbols", message)
+        self.assertIn("missing", refresh(self.client, "Unused", self.root))
+        self.assertEqual(self.client.reload_library.call_count, 2)
+
     def test_project_change(self):
         self.assertEqual(open_projects(self.client), {self.project.resolve()})
         self.client.get_open_documents.side_effect = lambda kind: []
@@ -181,13 +281,19 @@ assert Activation(prefs).request()
     def test_open_and_search_without_writes(self):
         window = self.window()
         self.assertFalse(window.config.import_to_global_library)
-        self.assertFalse(window.config.auto_import_enabled)
+        self.assertTrue(window.config.auto_import_enabled)
         self.assertEqual(Path(window.config.project_root), self.root)
         window.catalog.show_parts([Part("C123", "Test", "0805", "Test part")])
-        self.assertIn("C123", window.results.item(0).text())
+        self.assertEqual(window.catalog.parts[0].code, "C123")
+        self.assertEqual([window.nav.tabText(i) for i in range(window.nav.count())],
+                         ["Config", "LCSC Search", "Manual Import", "Style"])
+        self.assertEqual(window.nav.currentIndex(), 0)
+        size = window.size()
+        self.assertGreaterEqual(size.width(), min(1100, window.screen().availableGeometry().width() - 32))
         for index in (1, 2, 3, 0):
             window.nav.setCurrentIndex(index)
             APP.processEvents()
+            self.assertEqual(window.size(), size)
         window.close()
         self.assertFalse(window.catalog.previews.timer.isActive())
         self.assertFalse((self.root / "sym-lib-table").exists())
@@ -213,8 +319,9 @@ assert Activation(prefs).request()
     def test_manual(self):
         self.make_archive()
         window = self.window()
-        window.results.setCurrentRow(0)
-        window.add.click()
+        window.nav.setCurrentIndex(2)
+        window.manual.downloads_list.setCurrentRow(0)
+        window.manual.import_button.click()
         self.verify_import(window)
 
     def test_new_download_only(self):
@@ -275,7 +382,7 @@ assert Activation(prefs).request()
         self.assertTrue(link_density_variants(result))
         self.assertTrue(all("PWP0016D.stp" in path.read_text() for path in paths))
 
-    def verify_import(self, window):
+    def verify_import(self, window, name="Project_Components"):
         deadline = time.monotonic() + 10
         while window.thread and time.monotonic() < deadline:
             APP.processEvents()
@@ -284,7 +391,7 @@ assert Activation(prefs).request()
         self.assertIsNone(window.thread, log)
         self.assertEqual(self.client.reload_library.call_count, 2, log)
         for table in ("sym-lib-table", "fp-lib-table"):
-            self.assertIn("Project_Components", (self.root / table).read_text())
+            self.assertIn(name, (self.root / table).read_text())
         for suffix in ("kicad_sym", "kicad_mod", "step"):
             self.assertTrue(list(self.root.rglob(f"*.{suffix}")), log)
 

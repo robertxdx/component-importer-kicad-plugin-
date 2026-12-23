@@ -51,28 +51,38 @@ class SessionWatch(ZipFolderWatcher):
         window = self.window
         if window.shutting_down:
             return
-        if not window.auto.isChecked():
-            self.pause("Off")
-            return
         projects = open_projects(window.client)
+        enabled = window.auto.isChecked()
         if len(projects) != 1:
-            self.pause("Paused - open one project in an editor")
+            self.pause("Paused - open one project in an editor" if enabled else "Auto-import is off")
             return
         project = next(iter(projects))
-        if self.project == project and self.is_active() and self.file_watcher.directories():
+        if not enabled:
+            self.pause("Auto-import is off")
+        elif not Path(window.config.downloads_folder).is_dir():
+            self.pause("Watch folder unavailable. Choose a folder with Browse.")
+            enabled = False
+        elif self.project == project and self.is_active() and self.file_watcher.directories():
             return
-        self.pause("Paused - checking project")
+        else:
+            self.pause("Paused - checking project")
         if window.thread or window.queue or window.catalog.download or window.catalog.import_batch:
             return
         window.set_project(project)
+        if not enabled:
+            return
         self.start(window.config.downloads_folder)
         if not self.file_watcher.directories():
-            self.pause("Cannot watch Downloads")
+            self.pause("Cannot watch this folder. Check folder permissions.")
             return
         self.project = project
-        window.watch_status.setText("Watching Downloads")
+        window.watch_status.setText("Watching " + (self.folder.name or str(self.folder)))
         window.watch_status.setToolTip(window.config.downloads_folder)
         window.log.appendPlainText(f"New component ZIPs will import into {project.name}.")
+
+    def on_directory_changed(self, folder):
+        if self.folder and Path(folder) == self.folder:
+            super().on_directory_changed(folder)
 
     def ready(self, path):
         if not self.project or not component_archive(path):
